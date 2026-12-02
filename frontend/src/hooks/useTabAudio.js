@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   checkDisplayAudioSupport,
+  getSupportedMimeType,
   mapDisplayMediaError,
 } from '../utils/audioHelpers';
 import {
@@ -8,7 +9,11 @@ import {
   stopMediaStream,
 } from '../services/audioService';
 
-export function useTabAudio() {
+export function useTabAudio({
+  onAudioChunk,
+  onStreamStart,
+  onStreamStop,
+} = {}) {
   const [support] = useState(() => checkDisplayAudioSupport());
   const [tabStream, setTabStream] = useState(null);
   const [isConnecting, setIsConnecting] = useState(false);
@@ -21,11 +26,47 @@ export function useTabAudio() {
   );
 
   const streamRef = useRef(null);
+  const tabRecorderRef = useRef(null);
   const cleanupListenersRef = useRef(null);
   const isMountedRef = useRef(true);
   const isBusyRef = useRef(false);
 
+  const onAudioChunkRef = useRef(onAudioChunk);
+  const onStreamStartRef = useRef(onStreamStart);
+  const onStreamStopRef = useRef(onStreamStop);
+
+  useEffect(() => {
+    onAudioChunkRef.current = onAudioChunk;
+  }, [onAudioChunk]);
+
+  useEffect(() => {
+    onStreamStartRef.current = onStreamStart;
+  }, [onStreamStart]);
+
+  useEffect(() => {
+    onStreamStopRef.current = onStreamStop;
+  }, [onStreamStop]);
+
   const teardownCapture = useCallback((endedMessage = null) => {
+    if (tabRecorderRef.current) {
+      const recorder = tabRecorderRef.current;
+      tabRecorderRef.current = null;
+      recorder.ondataavailable = null;
+      recorder.onerror = null;
+      recorder.onstop = null;
+      try {
+        if (recorder.state !== 'inactive') {
+          recorder.stop();
+        }
+      } catch {
+        // Ignore stop errors during cleanup
+      }
+    }
+
+    if (onStreamStopRef.current) {
+      Promise.resolve(onStreamStopRef.current()).catch(() => {});
+    }
+
     if (cleanupListenersRef.current) {
       cleanupListenersRef.current();
       cleanupListenersRef.current = null;
@@ -137,6 +178,60 @@ export function useTabAudio() {
     };
 
     streamRef.current = stream;
+
+    // Create a dedicated audio-only MediaStream for MediaRecorder while keeping tabStream's video track alive
+    const audioOnlyStream = new MediaStream(audioTracks);
+    const preferredMime = getSupportedMimeType();
+    let tabRecorder = null;
+
+    try {
+      tabRecorder = preferredMime
+        ? new MediaRecorder(audioOnlyStream, { mimeType: preferredMime })
+        : new MediaRecorder(audioOnlyStream);
+    } catch {
+      teardownCapture();
+      setError('Unable to initialize tab audio recorder in this browser.');
+      return;
+    }
+
+    const resolvedMime =
+      tabRecorder.mimeType || preferredMime || 'audio/webm';
+    tabRecorderRef.current = tabRecorder;
+
+    tabRecorder.ondataavailable = (event) => {
+      if (event.data && event.data.size > 0 && onAudioChunkRef.current) {
+        try {
+          onAudioChunkRef.current(event.data);
+        } catch {
+          // Keep tab capture resilient
+        }
+      }
+    };
+
+    tabRecorder.onerror = () => {
+      if (!isMountedRef.current) return;
+      setError('Tab audio recorder encountered an error.');
+      teardownCapture();
+    };
+
+    if (onStreamStartRef.current) {
+      await Promise.resolve(onStreamStartRef.current(stream, resolvedMime)).catch(
+        () => {}
+      );
+    }
+
+    if (!isMountedRef.current || !streamRef.current) {
+      return;
+    }
+
+    try {
+      tabRecorder.start(250);
+    } catch {
+      teardownCapture();
+      setError('Unable to start tab audio streaming.');
+      return;
+    }
+
     setTabStream(stream);
     setIsConnecting(false);
     setIsCapturing(true);

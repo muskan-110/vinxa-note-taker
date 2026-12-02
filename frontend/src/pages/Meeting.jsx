@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -6,52 +6,185 @@ import {
   Search,
   Filter,
   MessageSquareOff,
-  RotateCcw,
 } from 'lucide-react';
-import { sampleLiveTranscript } from '../utils/sampleTranscript';
 import { formatDuration } from '../utils/audioHelpers';
 import { useMicrophone } from '../hooks/useMicrophone';
 import { useAudioRecorder } from '../hooks/useAudioRecorder';
 import { useTabAudio } from '../hooks/useTabAudio';
+import { useAudioWebSocket } from '../hooks/useAudioWebSocket';
+import { usePcmStreamer } from '../hooks/usePcmStreamer';
 import TranscriptMessage from '../components/TranscriptMessage';
 import RecordingControls from '../components/RecordingControls';
 import RecordingStatus from '../components/RecordingStatus';
 import EmptyState from '../components/EmptyState';
 
 function Meeting() {
+  const [meetingId] = useState(
+    () => `meeting-${Math.random().toString(36).slice(2, 10)}`
+  );
   const [meetingTitle, setMeetingTitle] = useState(
     'Q4 Frontend Architecture & API Sync'
   );
-  const [segments, setSegments] = useState(sampleLiveTranscript);
+  const [segments, setSegments] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedSpeaker, setSelectedSpeaker] = useState('All');
+  const [selectedSource, setSelectedSource] = useState('All');
+
+  const handleTranscriptEvent = useCallback((event) => {
+    const text = (event.text || '').trim();
+    if (!text) return;
+
+    const turnKey =
+      event.turn_order !== null && event.turn_order !== undefined
+        ? `${event.source}-${event.turn_order}`
+        : null;
+    const formattedTimestamp =
+      event.start_ms !== null && event.start_ms !== undefined
+        ? formatDuration(event.start_ms)
+        : null;
+    const sourceLabel =
+      event.source === 'microphone' ? 'Microphone' : 'Browser Tab';
+
+    setSegments((prev) => {
+      let existingIndex = -1;
+
+      if (turnKey) {
+        existingIndex = prev.findIndex((seg) => seg.turnKey === turnKey);
+      } else {
+        existingIndex = prev.findIndex(
+          (seg) => seg.source === event.source && seg.isFinal === false
+        );
+      }
+
+      if (existingIndex !== -1) {
+        const updated = [...prev];
+        const existing = updated[existingIndex];
+        updated[existingIndex] = {
+          ...existing,
+          text,
+          isFinal: Boolean(event.is_final),
+          timestamp: formattedTimestamp ?? existing.timestamp,
+        };
+        return updated;
+      }
+
+      return [
+        ...prev,
+        {
+          id: `${turnKey || event.source}-${Date.now()}-${Math.random()
+            .toString(36)
+            .slice(2, 6)}`,
+          turnKey,
+          source: event.source,
+          speaker: sourceLabel,
+          timestamp: formattedTimestamp,
+          text,
+          isFinal: Boolean(event.is_final),
+          highlighted: false,
+        },
+      ];
+    });
+  }, []);
+
+  const micWs = useAudioWebSocket({
+    meetingId,
+    source: 'microphone',
+    onTranscript: handleTranscriptEvent,
+  });
+  const tabWs = useAudioWebSocket({
+    meetingId,
+    source: 'tab',
+    onTranscript: handleTranscriptEvent,
+  });
+
+  const micPcm = usePcmStreamer({
+    label: 'microphone',
+    onPcmChunk: (pcmBuffer) => {
+      micWs.sendAudioChunk(pcmBuffer);
+    },
+  });
+
+  const tabPcm = usePcmStreamer({
+    label: 'tab',
+    onPcmChunk: (pcmBuffer) => {
+      tabWs.sendAudioChunk(pcmBuffer);
+    },
+  });
 
   const microphone = useMicrophone();
   const recorder = useAudioRecorder({
     acquireStream: microphone.acquireStream,
     releaseStream: microphone.releaseStream,
+    onRecordingStart: async (_mimeType, stream) => {
+      const startedWs = micWs.startStream({
+        encoding: 'pcm_s16le',
+        sampleRate: 16000,
+      });
+      if (startedWs && stream) {
+        await micPcm.start(stream);
+      }
+    },
+    onRecordingPause: () => {
+      micPcm.pause();
+    },
+    onRecordingResume: () => {
+      micPcm.resume();
+    },
+    onRecordingStop: async () => {
+      await micPcm.stop();
+      await micWs.stopStream();
+    },
   });
-  const tabAudio = useTabAudio();
 
-  const speakers = useMemo(() => {
-    const unique = Array.from(new Set(segments.map((s) => s.speaker)));
-    return ['All', ...unique];
-  }, [segments]);
+  const handleStartMicRecording = async () => {
+    micPcm.prepare();
+    await micWs.connect().catch(() => {});
+    await recorder.startRecording();
+  };
+
+  const tabAudio = useTabAudio({
+    onStreamStart: async (stream) => {
+      await tabWs.connect().catch(() => {});
+      const startedWs = tabWs.startStream({
+        encoding: 'pcm_s16le',
+        sampleRate: 16000,
+      });
+      if (startedWs && stream) {
+        await tabPcm.start(stream);
+      }
+    },
+    onStreamStop: async () => {
+      await tabPcm.stop();
+      await tabWs.stopStream();
+    },
+  });
+
+  const tabAudioWithPrepare = useMemo(
+    () => ({
+      ...tabAudio,
+      startTabCapture: () => {
+        tabPcm.prepare();
+        return tabAudio.startTabCapture();
+      },
+    }),
+    [tabAudio, tabPcm]
+  );
+
+  const sourceOptions = useMemo(() => ['All', 'Microphone', 'Browser Tab'], []);
 
   const filteredSegments = useMemo(() => {
     return segments.filter((segment) => {
-      const matchesSpeaker =
-        selectedSpeaker === 'All' || segment.speaker === selectedSpeaker;
+      const matchesSource =
+        selectedSource === 'All' || segment.speaker === selectedSource;
       const matchesSearch =
         searchQuery.trim() === '' ||
         segment.text.toLowerCase().includes(searchQuery.toLowerCase()) ||
         segment.speaker.toLowerCase().includes(searchQuery.toLowerCase());
-      return matchesSpeaker && matchesSearch;
+      return matchesSource && matchesSearch;
     });
-  }, [segments, selectedSpeaker, searchQuery]);
+  }, [segments, selectedSource, searchQuery]);
 
-  const detectedSpeakerCount = useMemo(
-    () => new Set(segments.map((s) => s.speaker)).size,
+  const activeSourceCount = useMemo(
+    () => new Set(segments.map((s) => s.source)).size,
     [segments]
   );
 
@@ -111,33 +244,22 @@ function Meeting() {
                   Live Transcript
                 </h1>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Sample transcript preview. Real-time speech-to-text connects in Step 6.
+                  Real-time AssemblyAI speech-to-text from microphone and browser-tab audio.
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
-                {segments.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => setSegments([])}
-                    className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-400 hover:text-slate-200 hover:border-slate-700 transition-colors cursor-pointer"
-                  >
-                    Preview Empty State
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setSegments(sampleLiveTranscript)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1.5 text-xs font-medium text-indigo-300 hover:bg-indigo-500/20 transition-colors cursor-pointer"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Load Sample Transcript
-                  </button>
-                )}
-              </div>
+              {segments.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSegments([])}
+                  className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-400 hover:text-slate-200 hover:border-slate-700 transition-colors cursor-pointer self-start sm:self-auto"
+                >
+                  Clear Transcript
+                </button>
+              )}
             </div>
 
-            {/* Search & Speaker Filter */}
+            {/* Search & Source Filter */}
             <div className="flex flex-col sm:flex-row gap-3">
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
@@ -145,7 +267,7 @@ function Meeting() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search transcript..."
+                  placeholder="Search live transcript..."
                   className="w-full rounded-xl border border-slate-800 bg-slate-950 pl-9 pr-3 py-2 text-sm text-slate-200 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
                 />
               </div>
@@ -153,14 +275,14 @@ function Meeting() {
               <div className="relative sm:w-48">
                 <Filter className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
                 <select
-                  value={selectedSpeaker}
-                  onChange={(e) => setSelectedSpeaker(e.target.value)}
-                  aria-label="Filter by speaker"
+                  value={selectedSource}
+                  onChange={(e) => setSelectedSource(e.target.value)}
+                  aria-label="Filter by audio source"
                   className="w-full appearance-none rounded-xl border border-slate-800 bg-slate-950 pl-9 pr-8 py-2 text-sm text-slate-200 focus:border-indigo-500 focus:outline-none cursor-pointer"
                 >
-                  {speakers.map((speaker) => (
-                    <option key={speaker} value={speaker}>
-                      {speaker === 'All' ? 'All Speakers' : speaker}
+                  {sourceOptions.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt === 'All' ? 'All Sources' : opt}
                     </option>
                   ))}
                 </select>
@@ -183,36 +305,27 @@ function Meeting() {
                 icon={MessageSquareOff}
                 title={
                   segments.length === 0
-                    ? 'No transcript segments yet'
+                    ? 'Waiting for live speech'
                     : 'No matching transcript entries'
                 }
                 description={
                   segments.length === 0
-                    ? 'Live speech-to-text segments will appear here once transcription is connected.'
-                    : 'Try clearing your search query or selecting a different speaker filter.'
+                    ? 'Start microphone recording or select a browser tab with audio to stream 16kHz PCM audio to AssemblyAI.'
+                    : 'Try clearing your search query or selecting a different audio source filter.'
                 }
                 action={
-                  segments.length === 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => setSegments(sampleLiveTranscript)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-500 transition-colors cursor-pointer"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      Restore Sample Transcript
-                    </button>
-                  ) : (
+                  segments.length > 0 ? (
                     <button
                       type="button"
                       onClick={() => {
                         setSearchQuery('');
-                        setSelectedSpeaker('All');
+                        setSelectedSource('All');
                       }}
                       className="rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors cursor-pointer"
                     >
                       Clear Filters
                     </button>
-                  )
+                  ) : null
                 }
               />
             )}
@@ -223,8 +336,12 @@ function Meeting() {
             <RecordingControls
               recorder={recorder}
               microphone={microphone}
-              tabAudio={tabAudio}
-              speakerCount={detectedSpeakerCount}
+              tabAudio={tabAudioWithPrepare}
+              micWs={micWs}
+              tabWs={tabWs}
+              pcmError={micPcm.error || tabPcm.error}
+              onStartMicRecording={handleStartMicRecording}
+              speakerCount={activeSourceCount}
               segmentCount={segments.length}
             />
           </aside>

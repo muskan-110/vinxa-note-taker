@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from app.api.websocket.audio import router as audio_ws_router
 
 app = FastAPI(title="Vinxa API")
 
@@ -10,6 +11,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(audio_ws_router)
 
 
 @app.get("/")

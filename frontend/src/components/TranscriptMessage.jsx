@@ -1,31 +1,68 @@
-import { Bookmark } from 'lucide-react';
+import { Bookmark, Mic, MonitorSpeaker } from 'lucide-react';
 import SpeakerBadge from './SpeakerBadge';
 
+function SourceLabel({ source, speaker }) {
+  if (source === 'microphone') {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/30 bg-indigo-500/15 px-2 py-0.5 text-xs font-medium text-indigo-300">
+        <Mic className="h-3 w-3" />
+        Microphone
+      </span>
+    );
+  }
+  if (source === 'tab') {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300">
+        <MonitorSpeaker className="h-3 w-3" />
+        Browser Tab
+      </span>
+    );
+  }
+  return <SpeakerBadge speaker={speaker} />;
+}
+
 function TranscriptMessage({ segment, onToggleHighlight, readOnly = false }) {
+  const isPartial = segment.isFinal === false;
+
   return (
     <div
       className={`group flex items-start justify-between gap-4 rounded-xl border p-4 transition-colors ${
         segment.highlighted
           ? 'border-indigo-500/40 bg-indigo-500/5'
-          : 'border-slate-800/80 bg-slate-900/50 hover:border-slate-700/80'
+          : isPartial
+            ? 'border-dashed border-slate-700 bg-slate-900/30'
+            : 'border-slate-800/80 bg-slate-900/50 hover:border-slate-700/80'
       }`}
     >
       <div className="space-y-1.5 min-w-0 flex-1">
         <div className="flex items-center gap-2.5 flex-wrap">
-          <SpeakerBadge speaker={segment.speaker} />
-          <span className="text-xs font-mono text-slate-500">
-            {segment.timestamp}
-          </span>
+          <SourceLabel source={segment.source} speaker={segment.speaker} />
+          {segment.timestamp && (
+            <span className="text-xs font-mono text-slate-500">
+              {segment.timestamp}
+            </span>
+          )}
+          {isPartial && (
+            <span className="text-[11px] font-medium text-amber-300 bg-amber-500/15 px-2 py-0.5 rounded">
+              Live...
+            </span>
+          )}
           {segment.highlighted && (
             <span className="text-[11px] font-medium text-indigo-300 bg-indigo-500/15 px-2 py-0.5 rounded">
               Highlighted
             </span>
           )}
         </div>
-        <p className="text-sm text-slate-200 leading-relaxed">{segment.text}</p>
+        <p
+          className={`text-sm leading-relaxed ${
+            isPartial ? 'text-slate-300 italic' : 'text-slate-200'
+          }`}
+        >
+          {segment.text}
+        </p>
       </div>
 
-      {!readOnly && onToggleHighlight && (
+      {!readOnly && onToggleHighlight && !isPartial && (
         <button
           type="button"
           onClick={() => onToggleHighlight(segment.id)}

@@ -5,7 +5,15 @@ import {
 } from '../utils/audioHelpers';
 import { stopMediaStream } from '../services/audioService';
 
-export function useAudioRecorder({ acquireStream, releaseStream }) {
+export function useAudioRecorder({
+  acquireStream,
+  releaseStream,
+  onAudioChunk,
+  onRecordingStart,
+  onRecordingPause,
+  onRecordingResume,
+  onRecordingStop,
+}) {
   const [status, setStatus] = useState('idle'); // 'idle' | 'recording' | 'paused' | 'completed'
   const [elapsedMs, setElapsedMs] = useState(0);
   const [audioBlob, setAudioBlob] = useState(null);
@@ -22,6 +30,31 @@ export function useAudioRecorder({ acquireStream, releaseStream }) {
   const audioUrlRef = useRef(null);
   const statusRef = useRef('idle');
   const isMountedRef = useRef(true);
+  const onAudioChunkRef = useRef(onAudioChunk);
+  const onRecordingStartRef = useRef(onRecordingStart);
+  const onRecordingPauseRef = useRef(onRecordingPause);
+  const onRecordingResumeRef = useRef(onRecordingResume);
+  const onRecordingStopRef = useRef(onRecordingStop);
+
+  useEffect(() => {
+    onAudioChunkRef.current = onAudioChunk;
+  }, [onAudioChunk]);
+
+  useEffect(() => {
+    onRecordingStartRef.current = onRecordingStart;
+  }, [onRecordingStart]);
+
+  useEffect(() => {
+    onRecordingPauseRef.current = onRecordingPause;
+  }, [onRecordingPause]);
+
+  useEffect(() => {
+    onRecordingResumeRef.current = onRecordingResume;
+  }, [onRecordingResume]);
+
+  useEffect(() => {
+    onRecordingStopRef.current = onRecordingStop;
+  }, [onRecordingStop]);
 
   useEffect(() => {
     statusRef.current = status;
@@ -173,6 +206,13 @@ export function useAudioRecorder({ acquireStream, releaseStream }) {
     recorder.ondataavailable = (event) => {
       if (event.data && event.data.size > 0) {
         chunksRef.current.push(event.data);
+        if (statusRef.current === 'recording' && onAudioChunkRef.current) {
+          try {
+            onAudioChunkRef.current(event.data);
+          } catch {
+            // Keep local recording resilient
+          }
+        }
       }
     };
 
@@ -202,12 +242,18 @@ export function useAudioRecorder({ acquireStream, releaseStream }) {
       setAudioBlob(finalBlob);
       setAudioUrl(objectUrl);
       setStatus('completed');
+      if (onRecordingStopRef.current) {
+        onRecordingStopRef.current();
+      }
     };
 
     try {
       recorder.start(250);
       setStatus('recording');
       startTimer();
+      if (onRecordingStartRef.current) {
+        onRecordingStartRef.current(resolvedMime, stream);
+      }
     } catch {
       stopMediaStream(stream);
       streamRef.current = null;
@@ -227,6 +273,9 @@ export function useAudioRecorder({ acquireStream, releaseStream }) {
       clearTimer();
       setElapsedMs(accumulatedMsRef.current);
       setStatus('paused');
+      if (onRecordingPauseRef.current) {
+        onRecordingPauseRef.current();
+      }
     } catch {
       setError('Unable to pause recording.');
     }
@@ -240,6 +289,9 @@ export function useAudioRecorder({ acquireStream, releaseStream }) {
       recorder.resume();
       setStatus('recording');
       startTimer();
+      if (onRecordingResumeRef.current) {
+        onRecordingResumeRef.current();
+      }
     } catch {
       setError('Unable to resume recording.');
     }

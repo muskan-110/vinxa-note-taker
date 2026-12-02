@@ -8,12 +8,82 @@ import {
   RotateCcw,
   VolumeX,
   Info,
+  Wifi,
 } from 'lucide-react';
+import { formatBytes } from '../utils/audioHelpers';
+
+const WS_STATUS_STYLES = {
+  not_connected: {
+    label: 'WS: Not connected',
+    badge: 'bg-slate-800 text-slate-400 border-slate-700',
+  },
+  connecting: {
+    label: 'WS: Connecting',
+    badge: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+  },
+  connected: {
+    label: 'WS: Connected',
+    badge: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  },
+  streaming: {
+    label: 'WS: Streaming',
+    badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+  },
+  disconnected: {
+    label: 'WS: Disconnected',
+    badge: 'bg-slate-800 text-slate-300 border-slate-700',
+  },
+  error: {
+    label: 'WS: Error',
+    badge: 'bg-red-500/15 text-red-300 border-red-500/30',
+  },
+};
+
+function WebSocketMetricsRow({ ws }) {
+  if (!ws) return null;
+  const style = WS_STATUS_STYLES[ws.status] || WS_STATUS_STYLES.not_connected;
+
+  return (
+    <div className="space-y-2 pt-2 border-t border-slate-800/80">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <span
+          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${style.badge}`}
+        >
+          <Wifi className="h-3 w-3" />
+          {style.label}
+        </span>
+
+        <span className="text-[11px] font-mono text-slate-400">
+          Sent: {ws.metrics.chunksSent} ({formatBytes(ws.metrics.bytesSent)})
+        </span>
+      </div>
+
+      {ws.metrics.chunksReceived > 0 && (
+        <div className="text-[11px] font-mono text-slate-500 text-right">
+          Server ack: {ws.metrics.chunksReceived} chunks (
+          {formatBytes(ws.metrics.bytesReceived)})
+        </div>
+      )}
+
+      {ws.error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-2 text-[11px] text-red-300"
+        >
+          <AlertCircle className="h-3.5 w-3.5 text-red-400 shrink-0 mt-0.5" />
+          <span>{ws.error}</span>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function AudioSourceSelector({
   selectedDeviceLabel,
   micStatus = 'idle',
   tabAudio,
+  micWs,
+  tabWs,
 }) {
   const {
     isSupported,
@@ -34,36 +104,40 @@ function AudioSourceSelector({
         <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
           Audio Sources
         </h3>
-        <span className="text-[11px] text-slate-500">Independent sources</span>
+        <span className="text-[11px] text-slate-500">Independent streams</span>
       </div>
 
       {/* Source 1: Microphone Input */}
-      <div className="w-full flex items-start justify-between gap-3 rounded-xl border border-indigo-500/40 bg-indigo-500/10 p-3.5 text-left">
-        <div className="flex items-start gap-3 min-w-0">
-          <div className="mt-0.5 rounded-lg p-2 bg-indigo-500/20 text-indigo-300 shrink-0">
-            <Mic className="h-4 w-4" />
+      <div className="w-full rounded-xl border border-indigo-500/40 bg-indigo-500/10 p-3.5 space-y-2.5 text-left">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="mt-0.5 rounded-lg p-2 bg-indigo-500/20 text-indigo-300 shrink-0">
+              <Mic className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-white">Microphone Input</p>
+              <p className="text-xs text-slate-400 mt-0.5 truncate">
+                {selectedDeviceLabel}
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-white">Microphone Input</p>
-            <p className="text-xs text-slate-400 mt-0.5 truncate">
-              {selectedDeviceLabel}
-            </p>
-          </div>
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium shrink-0 ${
+              micActive
+                ? 'bg-red-500/15 text-red-300'
+                : 'bg-emerald-500/15 text-emerald-300'
+            }`}
+          >
+            <CheckCircle2 className="h-3 w-3" />
+            {micStatus === 'recording'
+              ? 'Recording'
+              : micStatus === 'paused'
+                ? 'Paused'
+                : 'Ready'}
+          </span>
         </div>
-        <span
-          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium shrink-0 ${
-            micActive
-              ? 'bg-red-500/15 text-red-300'
-              : 'bg-emerald-500/15 text-emerald-300'
-          }`}
-        >
-          <CheckCircle2 className="h-3 w-3" />
-          {micStatus === 'recording'
-            ? 'Recording'
-            : micStatus === 'paused'
-              ? 'Paused'
-              : 'Ready'}
-        </span>
+
+        <WebSocketMetricsRow ws={micWs} />
       </div>
 
       {/* Source 2: Browser Tab Audio */}
@@ -141,6 +215,8 @@ function AudioSourceSelector({
             <span>{statusMessage}</span>
           </div>
         )}
+
+        <WebSocketMetricsRow ws={tabWs} />
 
         {isCapturing ? (
           <button

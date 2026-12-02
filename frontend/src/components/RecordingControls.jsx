@@ -25,6 +25,10 @@ function RecordingControls({
   recorder,
   microphone,
   tabAudio,
+  micWs,
+  tabWs,
+  pcmError,
+  onStartMicRecording,
   speakerCount,
   segmentCount,
 }) {
@@ -54,7 +58,7 @@ function RecordingControls({
     setupMicrophone,
   } = microphone;
 
-  const activeError = recorderError || micError;
+  const activeError = recorderError || micError || pcmError;
   const isBusy = status === 'recording' || status === 'paused';
   const formattedDuration = formatDuration(elapsedMs);
   const downloadFilename = generateRecordingFilename(mimeType);
@@ -83,6 +87,8 @@ function RecordingControls({
           selectedDeviceLabel={selectedDeviceLabel}
           micStatus={status}
           tabAudio={tabAudio}
+          micWs={micWs}
+          tabWs={tabWs}
         />
 
         <MicrophoneSelector
@@ -113,7 +119,7 @@ function RecordingControls({
         {status === 'idle' && (
           <button
             type="button"
-            onClick={startRecording}
+            onClick={onStartMicRecording || startRecording}
             disabled={isRequestingPermission || permissionState === 'unsupported'}
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
           >

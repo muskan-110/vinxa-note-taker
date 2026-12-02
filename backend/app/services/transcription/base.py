@@ -1,0 +1,44 @@
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import Awaitable, Callable, Optional
+
+
+@dataclass
+class TranscriptEvent:
+    meeting_id: str
+    source: str
+    text: str
+    is_final: bool
+    turn_order: Optional[int] = None
+    start_ms: Optional[int] = None
+    end_ms: Optional[int] = None
+
+    def to_dict(self) -> dict:
+        return {
+            "type": "transcript",
+            "meeting_id": self.meeting_id,
+            "source": self.source,
+            "text": self.text,
+            "is_final": self.is_final,
+            "turn_order": self.turn_order,
+            "start_ms": self.start_ms,
+            "end_ms": self.end_ms,
+        }
+
+
+TranscriptCallback = Callable[[TranscriptEvent], Awaitable[None]]
+ErrorCallback = Callable[[str], Awaitable[None]]
+
+
+class BaseTranscriptionProvider(ABC):
+    @abstractmethod
+    async def connect(self) -> None:
+        """Establish upstream streaming transcription session."""
+
+    @abstractmethod
+    async def send_audio(self, pcm_bytes: bytes) -> None:
+        """Send raw PCM audio bytes to the upstream provider."""
+
+    @abstractmethod
+    async def close(self) -> None:
+        """Gracefully terminate and clean up the upstream session."""

@@ -72,6 +72,13 @@ export function formatDuration(ms) {
   return `${pad(minutes)}:${pad(seconds)}`;
 }
 
+export function formatBytes(bytes = 0) {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 export function generateRecordingFilename(mimeType = '') {
   const now = new Date();
   const year = now.getFullYear();
