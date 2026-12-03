@@ -8,6 +8,7 @@ import {
   MessageSquareOff,
 } from 'lucide-react';
 import { formatDuration } from '../utils/audioHelpers';
+import { formatSpeakerLabel } from '../utils/sampleTranscript';
 import { useMicrophone } from '../hooks/useMicrophone';
 import { useAudioRecorder } from '../hooks/useAudioRecorder';
 import { useTabAudio } from '../hooks/useTabAudio';
@@ -43,6 +44,7 @@ function Meeting() {
         : null;
     const sourceLabel =
       event.source === 'microphone' ? 'Microphone' : 'Browser Tab';
+    const formattedSpeaker = formatSpeakerLabel(event.speaker_label);
 
     setSegments((prev) => {
       let existingIndex = -1;
@@ -63,6 +65,10 @@ function Meeting() {
           text,
           isFinal: Boolean(event.is_final),
           timestamp: formattedTimestamp ?? existing.timestamp,
+          speaker: formattedSpeaker ?? existing.speaker,
+          speakerLabel: event.speaker_label ?? existing.speakerLabel,
+          speakerConfidence:
+            event.speaker_confidence ?? existing.speakerConfidence,
         };
         return updated;
       }
@@ -75,7 +81,10 @@ function Meeting() {
             .slice(2, 6)}`,
           turnKey,
           source: event.source,
-          speaker: sourceLabel,
+          sourceLabel,
+          speaker: formattedSpeaker,
+          speakerLabel: event.speaker_label ?? null,
+          speakerConfidence: event.speaker_confidence ?? null,
           timestamp: formattedTimestamp,
           text,
           isFinal: Boolean(event.is_final),
@@ -174,19 +183,28 @@ function Meeting() {
   const filteredSegments = useMemo(() => {
     return segments.filter((segment) => {
       const matchesSource =
-        selectedSource === 'All' || segment.speaker === selectedSource;
+        selectedSource === 'All' || segment.sourceLabel === selectedSource;
       const matchesSearch =
         searchQuery.trim() === '' ||
         segment.text.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        segment.speaker.toLowerCase().includes(searchQuery.toLowerCase());
+        (segment.sourceLabel || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (segment.speaker || '').toLowerCase().includes(searchQuery.toLowerCase());
       return matchesSource && matchesSearch;
     });
   }, [segments, selectedSource, searchQuery]);
 
-  const activeSourceCount = useMemo(
-    () => new Set(segments.map((s) => s.source)).size,
-    [segments]
-  );
+  const detectedSpeakerCount = useMemo(() => {
+    const scopedSpeakers = new Set(
+      segments
+        .filter(
+          (s) =>
+            s.speakerLabel &&
+            s.speakerLabel.toUpperCase() !== 'PENDING'
+        )
+        .map((s) => `${s.source}:${s.speakerLabel}`)
+    );
+    return scopedSpeakers.size;
+  }, [segments]);
 
   const handleToggleHighlight = (segmentId) => {
     setSegments((prev) =>
@@ -341,7 +359,7 @@ function Meeting() {
               tabWs={tabWs}
               pcmError={micPcm.error || tabPcm.error}
               onStartMicRecording={handleStartMicRecording}
-              speakerCount={activeSourceCount}
+              speakerCount={detectedSpeakerCount}
               segmentCount={segments.length}
             />
           </aside>

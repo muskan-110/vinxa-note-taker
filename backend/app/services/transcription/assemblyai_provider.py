@@ -27,6 +27,8 @@ class AssemblyAIStreamingProvider(BaseTranscriptionProvider):
         ws_url: str = "wss://streaming.assemblyai.com/v3/ws",
         sample_rate: int = 16000,
         encoding: str = "pcm_s16le",
+        speaker_labels: bool = True,
+        max_speakers: Optional[int] = None,
         on_transcript: TranscriptCallback,
         on_error: Optional[ErrorCallback] = None,
     ) -> None:
@@ -37,6 +39,8 @@ class AssemblyAIStreamingProvider(BaseTranscriptionProvider):
         self.ws_url = ws_url
         self.sample_rate = sample_rate
         self.encoding = encoding
+        self.speaker_labels = speaker_labels
+        self.max_speakers = max_speakers
         self.on_transcript = on_transcript
         self.on_error = on_error
 
@@ -53,6 +57,10 @@ class AssemblyAIStreamingProvider(BaseTranscriptionProvider):
         }
         if self.speech_model:
             params["speech_model"] = self.speech_model
+        if self.speaker_labels:
+            params["speaker_labels"] = "true"
+        if self.max_speakers is not None:
+            params["max_speakers"] = self.max_speakers
         return f"{self.ws_url}?{urlencode(params)}"
 
     async def connect(self) -> None:
@@ -138,6 +146,28 @@ class AssemblyAIStreamingProvider(BaseTranscriptionProvider):
                     turn_order = data.get("turn_order")
                     words = data.get("words") or []
 
+                    speaker_label = data.get("speaker_label")
+                    if not speaker_label and words:
+                        for w in words:
+                            if isinstance(w, dict):
+                                w_speaker = w.get("speaker_label") or w.get("speaker")
+                                if w_speaker:
+                                    speaker_label = w_speaker
+                                    break
+
+                    if isinstance(speaker_label, str):
+                        speaker_label = speaker_label.strip() or None
+                    else:
+                        speaker_label = None
+
+                    raw_confidence = data.get("speaker_confidence")
+                    speaker_confidence: Optional[float] = None
+                    if raw_confidence is not None:
+                        try:
+                            speaker_confidence = float(raw_confidence)
+                        except (TypeError, ValueError):
+                            speaker_confidence = None
+
                     start_ms = (
                         words[0].get("start")
                         if words and isinstance(words[0], dict)
@@ -157,6 +187,8 @@ class AssemblyAIStreamingProvider(BaseTranscriptionProvider):
                         turn_order=turn_order,
                         start_ms=start_ms,
                         end_ms=end_ms,
+                        speaker_label=speaker_label,
+                        speaker_confidence=speaker_confidence,
                     )
                     await self.on_transcript(event)
 

@@ -1,7 +1,7 @@
 import { Bookmark, Mic, MonitorSpeaker } from 'lucide-react';
 import SpeakerBadge from './SpeakerBadge';
 
-function SourceLabel({ source, speaker }) {
+function SourceBadge({ source }) {
   if (source === 'microphone') {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/30 bg-indigo-500/15 px-2 py-0.5 text-xs font-medium text-indigo-300">
@@ -18,7 +18,7 @@ function SourceLabel({ source, speaker }) {
       </span>
     );
   }
-  return <SpeakerBadge speaker={speaker} />;
+  return null;
 }
 
 function TranscriptMessage({ segment, onToggleHighlight, readOnly = false }) {
@@ -35,8 +35,9 @@ function TranscriptMessage({ segment, onToggleHighlight, readOnly = false }) {
       }`}
     >
       <div className="space-y-1.5 min-w-0 flex-1">
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <SourceLabel source={segment.source} speaker={segment.speaker} />
+        <div className="flex items-center gap-2 flex-wrap">
+          <SourceBadge source={segment.source} />
+          {segment.speaker && <SpeakerBadge speaker={segment.speaker} />}
           {segment.timestamp && (
             <span className="text-xs font-mono text-slate-500">
               {segment.timestamp}

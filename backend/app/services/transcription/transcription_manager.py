@@ -46,6 +46,8 @@ class TranscriptionManager:
             ws_url=settings.ASSEMBLYAI_WS_URL,
             sample_rate=sample_rate,
             encoding=encoding,
+            speaker_labels=settings.ASSEMBLYAI_SPEAKER_LABELS,
+            max_speakers=settings.ASSEMBLYAI_MAX_SPEAKERS,
             on_transcript=on_transcript,
             on_error=on_error,
         )

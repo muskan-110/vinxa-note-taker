@@ -12,6 +12,8 @@ class TranscriptEvent:
     turn_order: Optional[int] = None
     start_ms: Optional[int] = None
     end_ms: Optional[int] = None
+    speaker_label: Optional[str] = None
+    speaker_confidence: Optional[float] = None
 
     def to_dict(self) -> dict:
         return {
@@ -23,6 +25,8 @@ class TranscriptEvent:
             "turn_order": self.turn_order,
             "start_ms": self.start_ms,
             "end_ms": self.end_ms,
+            "speaker_label": self.speaker_label,
+            "speaker_confidence": self.speaker_confidence,
         }
 
 

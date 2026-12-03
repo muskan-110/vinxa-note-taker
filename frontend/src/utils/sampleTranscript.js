@@ -15,13 +15,50 @@ export const SPEAKER_STYLES = {
     badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
     dot: 'bg-emerald-400',
   },
+  'Speaker E': {
+    badge: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+    dot: 'bg-amber-400',
+  },
+  'Speaker F': {
+    badge: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+    dot: 'bg-rose-400',
+  },
+  'Speaker Pending': {
+    badge: 'bg-slate-800 text-slate-400 border-slate-700',
+    dot: 'bg-slate-400',
+  },
 };
 
+export function formatSpeakerLabel(rawLabel) {
+  if (!rawLabel || typeof rawLabel !== 'string') {
+    return null;
+  }
+  const trimmed = rawLabel.trim();
+  if (!trimmed) return null;
+  if (trimmed.toUpperCase() === 'PENDING') {
+    return 'Speaker Pending';
+  }
+  if (trimmed.startsWith('Speaker ')) {
+    return trimmed;
+  }
+  return `Speaker ${trimmed}`;
+}
+
 export function getSpeakerStyle(speaker) {
+  if (!speaker) {
+    return SPEAKER_STYLES['Speaker Pending'];
+  }
   if (SPEAKER_STYLES[speaker]) {
     return SPEAKER_STYLES[speaker];
   }
-  const palette = Object.values(SPEAKER_STYLES);
+  const palette = [
+    SPEAKER_STYLES['Speaker A'],
+    SPEAKER_STYLES['Speaker B'],
+    SPEAKER_STYLES['Speaker C'],
+    SPEAKER_STYLES['Speaker D'],
+    SPEAKER_STYLES['Speaker E'],
+    SPEAKER_STYLES['Speaker F'],
+  ];
   let hash = 0;
   for (let i = 0; i < speaker.length; i += 1) {
     hash = speaker.charCodeAt(i) + ((hash << 5) - hash);
