@@ -10,6 +10,7 @@ class TranscriptEvent:
     text: str
     is_final: bool
     turn_order: Optional[int] = None
+    segment_index: Optional[int] = None
     start_ms: Optional[int] = None
     end_ms: Optional[int] = None
     speaker_label: Optional[str] = None
@@ -23,6 +24,7 @@ class TranscriptEvent:
             "text": self.text,
             "is_final": self.is_final,
             "turn_order": self.turn_order,
+            "segment_index": self.segment_index,
             "start_ms": self.start_ms,
             "end_ms": self.end_ms,
             "speaker_label": self.speaker_label,

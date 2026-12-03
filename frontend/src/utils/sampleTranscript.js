@@ -27,6 +27,10 @@ export const SPEAKER_STYLES = {
     badge: 'bg-slate-800 text-slate-400 border-slate-700',
     dot: 'bg-slate-400',
   },
+  'Speaker Unknown': {
+    badge: 'bg-slate-800 text-slate-400 border-slate-700',
+    dot: 'bg-slate-500',
+  },
 };
 
 export function formatSpeakerLabel(rawLabel) {
@@ -37,6 +41,9 @@ export function formatSpeakerLabel(rawLabel) {
   if (!trimmed) return null;
   if (trimmed.toUpperCase() === 'PENDING') {
     return 'Speaker Pending';
+  }
+  if (trimmed.toUpperCase() === 'UNKNOWN') {
+    return 'Speaker Unknown';
   }
   if (trimmed.startsWith('Speaker ')) {
     return trimmed;

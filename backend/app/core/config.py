@@ -41,6 +41,9 @@ class Settings:
     ASSEMBLYAI_MAX_SPEAKERS: Optional[int] = _parse_max_speakers(
         os.getenv("ASSEMBLYAI_MAX_SPEAKERS", "")
     )
+    LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "gemini").strip()
+    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development").strip()
 
 

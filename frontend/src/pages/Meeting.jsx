@@ -6,9 +6,14 @@ import {
   Search,
   Filter,
   MessageSquareOff,
+  Sparkles,
+  Loader2,
+  AlertCircle,
+  RotateCcw,
 } from 'lucide-react';
 import { formatDuration } from '../utils/audioHelpers';
 import { formatSpeakerLabel } from '../utils/sampleTranscript';
+import { generateMeetingNotes } from '../services/apiService';
 import { useMicrophone } from '../hooks/useMicrophone';
 import { useAudioRecorder } from '../hooks/useAudioRecorder';
 import { useTabAudio } from '../hooks/useTabAudio';
@@ -17,6 +22,9 @@ import { usePcmStreamer } from '../hooks/usePcmStreamer';
 import TranscriptMessage from '../components/TranscriptMessage';
 import RecordingControls from '../components/RecordingControls';
 import RecordingStatus from '../components/RecordingStatus';
+import MeetingSummary from '../components/MeetingSummary';
+import Decisions from '../components/Decisions';
+import ActionItems from '../components/ActionItems';
 import EmptyState from '../components/EmptyState';
 
 function Meeting() {
@@ -29,15 +37,27 @@ function Meeting() {
   const [segments, setSegments] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSource, setSelectedSource] = useState('All');
+  const [generatedNotes, setGeneratedNotes] = useState(null);
+  const [isGeneratingNotes, setIsGeneratingNotes] = useState(false);
+  const [notesError, setNotesError] = useState(null);
 
   const handleTranscriptEvent = useCallback((event) => {
     const text = (event.text || '').trim();
     if (!text) return;
 
-    const turnKey =
-      event.turn_order !== null && event.turn_order !== undefined
-        ? `${event.source}-${event.turn_order}`
-        : null;
+    const hasTurnOrder =
+      event.turn_order !== null && event.turn_order !== undefined;
+    const baseTurnKey = hasTurnOrder
+      ? `${event.source}-${event.turn_order}`
+      : null;
+    const hasSegmentIndex =
+      event.segment_index !== null && event.segment_index !== undefined;
+    const subTurnKey = baseTurnKey
+      ? hasSegmentIndex
+        ? `${baseTurnKey}-${event.segment_index}`
+        : baseTurnKey
+      : null;
+
     const formattedTimestamp =
       event.start_ms !== null && event.start_ms !== undefined
         ? formatDuration(event.start_ms)
@@ -45,52 +65,93 @@ function Meeting() {
     const sourceLabel =
       event.source === 'microphone' ? 'Microphone' : 'Browser Tab';
     const formattedSpeaker = formatSpeakerLabel(event.speaker_label);
+    const isFinal = Boolean(event.is_final);
 
     setSegments((prev) => {
-      let existingIndex = -1;
+      // 1. Idempotent update if exact subTurnKey already exists
+      if (subTurnKey) {
+        const exactIdx = prev.findIndex((seg) => seg.turnKey === subTurnKey);
+        if (exactIdx !== -1) {
+          const updated = [...prev];
+          const existing = updated[exactIdx];
+          updated[exactIdx] = {
+            ...existing,
+            text,
+            turnOrder: event.turn_order ?? existing.turnOrder,
+            segmentIndex: event.segment_index ?? existing.segmentIndex,
+            isFinal,
+            timestamp: formattedTimestamp ?? existing.timestamp,
+            startMs: event.start_ms ?? existing.startMs,
+            endMs: event.end_ms ?? existing.endMs,
+            speaker: formattedSpeaker,
+            speakerLabel: event.speaker_label ?? null,
+            speakerConfidence: event.speaker_confidence ?? null,
+          };
+          return updated;
+        }
+      }
 
-      if (turnKey) {
-        existingIndex = prev.findIndex((seg) => seg.turnKey === turnKey);
+      // 2. Replace unfinalized partial segment when finalized sub-segment arrives (or partial updates)
+      let partialIdx = -1;
+      if (baseTurnKey) {
+        partialIdx = prev.findIndex(
+          (seg) =>
+            seg.baseTurnKey === baseTurnKey && seg.isFinal === false
+        );
       } else {
-        existingIndex = prev.findIndex(
+        partialIdx = prev.findIndex(
           (seg) => seg.source === event.source && seg.isFinal === false
         );
       }
 
-      if (existingIndex !== -1) {
+      const newSegment = {
+        id: `${subTurnKey || event.source}-${Date.now()}-${Math.random()
+          .toString(36)
+          .slice(2, 6)}`,
+        turnKey: subTurnKey,
+        baseTurnKey,
+        turnOrder: event.turn_order ?? null,
+        segmentIndex: event.segment_index ?? null,
+        source: event.source,
+        sourceLabel,
+        speaker: formattedSpeaker,
+        speakerLabel: event.speaker_label ?? null,
+        speakerConfidence: event.speaker_confidence ?? null,
+        timestamp: formattedTimestamp,
+        startMs: event.start_ms ?? null,
+        endMs: event.end_ms ?? null,
+        text,
+        isFinal,
+        highlighted: false,
+      };
+
+      if (partialIdx !== -1) {
         const updated = [...prev];
-        const existing = updated[existingIndex];
-        updated[existingIndex] = {
-          ...existing,
-          text,
-          isFinal: Boolean(event.is_final),
-          timestamp: formattedTimestamp ?? existing.timestamp,
-          speaker: formattedSpeaker ?? existing.speaker,
-          speakerLabel: event.speaker_label ?? existing.speakerLabel,
-          speakerConfidence:
-            event.speaker_confidence ?? existing.speakerConfidence,
+        updated[partialIdx] = {
+          ...newSegment,
+          id: prev[partialIdx].id,
+          highlighted: prev[partialIdx].highlighted,
         };
         return updated;
       }
 
-      return [
-        ...prev,
-        {
-          id: `${turnKey || event.source}-${Date.now()}-${Math.random()
-            .toString(36)
-            .slice(2, 6)}`,
-          turnKey,
-          source: event.source,
-          sourceLabel,
-          speaker: formattedSpeaker,
-          speakerLabel: event.speaker_label ?? null,
-          speakerConfidence: event.speaker_confidence ?? null,
-          timestamp: formattedTimestamp,
-          text,
-          isFinal: Boolean(event.is_final),
-          highlighted: false,
-        },
-      ];
+      // 3. Keep split sub-segments from the same turn grouped in order
+      if (isFinal && baseTurnKey) {
+        let lastSiblingIdx = -1;
+        for (let i = prev.length - 1; i >= 0; i -= 1) {
+          if (prev[i].baseTurnKey === baseTurnKey) {
+            lastSiblingIdx = i;
+            break;
+          }
+        }
+        if (lastSiblingIdx !== -1) {
+          const updated = [...prev];
+          updated.splice(lastSiblingIdx + 1, 0, newSegment);
+          return updated;
+        }
+      }
+
+      return [...prev, newSegment];
     });
   }, []);
 
@@ -214,6 +275,45 @@ function Meeting() {
     );
   };
 
+  const isMicActive =
+    recorder.status === 'recording' ||
+    recorder.status === 'paused' ||
+    micWs.status === 'connecting' ||
+    micWs.status === 'connected' ||
+    micWs.status === 'streaming';
+
+  const isTabActive =
+    tabAudio.isConnecting ||
+    tabAudio.isCapturing ||
+    tabWs.status === 'connecting' ||
+    tabWs.status === 'connected' ||
+    tabWs.status === 'streaming';
+
+  const hasFinalizedSegments = useMemo(
+    () => segments.some((s) => s.isFinal === true && s.text.trim().length > 0),
+    [segments]
+  );
+
+  const canGenerateNotes =
+    !isMicActive && !isTabActive && hasFinalizedSegments && !isGeneratingNotes;
+
+  const handleGenerateNotes = async () => {
+    if (!canGenerateNotes) return;
+    setIsGeneratingNotes(true);
+    setNotesError(null);
+    try {
+      const notes = await generateMeetingNotes(meetingId, {
+        title: meetingTitle,
+        segments,
+      });
+      setGeneratedNotes(notes);
+    } catch (err) {
+      setNotesError(err?.message || 'Failed to generate meeting notes.');
+    } finally {
+      setIsGeneratingNotes(false);
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-[#0B0F19] text-slate-100">
       {/* Top Workspace Bar */}
@@ -254,8 +354,9 @@ function Meeting() {
       {/* Main Two-Column Workspace */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
         <div className="grid gap-6 lg:grid-cols-12 items-start">
-          {/* Left Section – Live Transcript */}
-          <section className="lg:col-span-8 rounded-2xl border border-slate-800 bg-[#111827] p-5 sm:p-6 space-y-5">
+          {/* Left Section – Live Transcript & Generated Notes */}
+          <div className="lg:col-span-8 space-y-6">
+          <section className="rounded-2xl border border-slate-800 bg-[#111827] p-5 sm:p-6 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <h1 className="text-lg font-semibold text-white">
@@ -266,15 +367,47 @@ function Meeting() {
                 </p>
               </div>
 
-              {segments.length > 0 && (
+              <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
-                  onClick={() => setSegments([])}
-                  className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-400 hover:text-slate-200 hover:border-slate-700 transition-colors cursor-pointer self-start sm:self-auto"
+                  onClick={handleGenerateNotes}
+                  disabled={!canGenerateNotes}
+                  title={
+                    isMicActive || isTabActive
+                      ? 'Stop all active audio sources before generating notes'
+                      : !hasFinalizedSegments
+                        ? 'Finalized transcript segments are required'
+                        : 'Generate structured AI meeting notes'
+                  }
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
                 >
-                  Clear Transcript
+                  {isGeneratingNotes ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Generating Notes...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Generate Meeting Notes
+                    </>
+                  )}
                 </button>
-              )}
+
+                {segments.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSegments([]);
+                      setGeneratedNotes(null);
+                      setNotesError(null);
+                    }}
+                    className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-2 text-xs font-medium text-slate-400 hover:text-slate-200 hover:border-slate-700 transition-colors cursor-pointer"
+                  >
+                    Clear Transcript
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Search & Source Filter */}
@@ -348,6 +481,39 @@ function Meeting() {
               />
             )}
           </section>
+
+          {notesError && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-4 rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-300"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+                <span>{notesError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleGenerateNotes}
+                disabled={!canGenerateNotes}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/15 px-3 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/25 disabled:opacity-50 cursor-pointer shrink-0"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Retry
+              </button>
+            </div>
+          )}
+
+          {generatedNotes && (
+            <div className="space-y-6">
+              <MeetingSummary
+                summary={generatedNotes.summary}
+                discussionPoints={generatedNotes.key_points}
+              />
+              <Decisions decisions={generatedNotes.decisions} />
+              <ActionItems items={generatedNotes.action_items} />
+            </div>
+          )}
+          </div>
 
           {/* Right Section – Meeting Controls */}
           <aside className="lg:col-span-4">

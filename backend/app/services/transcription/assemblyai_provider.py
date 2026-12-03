@@ -15,6 +15,37 @@ from app.services.transcription.base import (
 
 logger = logging.getLogger("vinxa.transcription.assemblyai")
 
+STANDALONE_PUNCTUATION = {".", ",", "?", "!", ";", ":"}
+
+
+def _normalize_speaker(raw_label: object) -> Optional[str]:
+    if isinstance(raw_label, str):
+        cleaned = raw_label.strip()
+        return cleaned or None
+    return None
+
+
+def _reconstruct_words_text(word_items: list[dict]) -> str:
+    tokens: list[str] = []
+    for w in word_items:
+        word_text = str(w.get("text") or "").strip()
+        if not word_text:
+            continue
+        if tokens and word_text in STANDALONE_PUNCTUATION:
+            tokens[-1] = f"{tokens[-1]}{word_text}"
+        else:
+            tokens.append(word_text)
+    return " ".join(tokens).strip()
+
+
+def _parse_float(value: object) -> Optional[float]:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
 
 class AssemblyAIStreamingProvider(BaseTranscriptionProvider):
     def __init__(
@@ -144,40 +175,55 @@ class AssemblyAIStreamingProvider(BaseTranscriptionProvider):
 
                     end_of_turn = bool(data.get("end_of_turn", False))
                     turn_order = data.get("turn_order")
-                    words = data.get("words") or []
+                    words = [w for w in (data.get("words") or []) if isinstance(w, dict)]
+                    turn_speaker = _normalize_speaker(data.get("speaker_label"))
+                    turn_confidence = _parse_float(data.get("speaker_confidence"))
 
-                    speaker_label = data.get("speaker_label")
-                    if not speaker_label and words:
+                    has_word_speakers = end_of_turn and any(
+                        _normalize_speaker(w.get("speaker") or w.get("speaker_label"))
+                        is not None
+                        for w in words
+                    )
+
+                    if has_word_speakers:
+                        groups: list[tuple[Optional[str], list[dict]]] = []
                         for w in words:
-                            if isinstance(w, dict):
-                                w_speaker = w.get("speaker_label") or w.get("speaker")
-                                if w_speaker:
-                                    speaker_label = w_speaker
-                                    break
+                            w_speaker = _normalize_speaker(
+                                w.get("speaker") or w.get("speaker_label")
+                            )
+                            if not groups or groups[-1][0] != w_speaker:
+                                groups.append((w_speaker, [w]))
+                            else:
+                                groups[-1][1].append(w)
 
-                    if isinstance(speaker_label, str):
-                        speaker_label = speaker_label.strip() or None
-                    else:
-                        speaker_label = None
+                        single_group = len(groups) == 1
+                        for seg_idx, (grp_speaker, grp_words) in enumerate(groups):
+                            grp_text = _reconstruct_words_text(grp_words)
+                            if not grp_text:
+                                continue
 
-                    raw_confidence = data.get("speaker_confidence")
-                    speaker_confidence: Optional[float] = None
-                    if raw_confidence is not None:
-                        try:
-                            speaker_confidence = float(raw_confidence)
-                        except (TypeError, ValueError):
-                            speaker_confidence = None
+                            grp_confidence = (
+                                turn_confidence
+                                if single_group
+                                else _parse_float(grp_words[0].get("speaker_confidence"))
+                            )
+                            event = TranscriptEvent(
+                                meeting_id=self.meeting_id,
+                                source=self.source,
+                                text=grp_text,
+                                is_final=True,
+                                turn_order=turn_order,
+                                segment_index=seg_idx,
+                                start_ms=grp_words[0].get("start"),
+                                end_ms=grp_words[-1].get("end"),
+                                speaker_label=grp_speaker,
+                                speaker_confidence=grp_confidence,
+                            )
+                            await self.on_transcript(event)
+                        continue
 
-                    start_ms = (
-                        words[0].get("start")
-                        if words and isinstance(words[0], dict)
-                        else None
-                    )
-                    end_ms = (
-                        words[-1].get("end")
-                        if words and isinstance(words[-1], dict)
-                        else None
-                    )
+                    start_ms = words[0].get("start") if words else None
+                    end_ms = words[-1].get("end") if words else None
 
                     event = TranscriptEvent(
                         meeting_id=self.meeting_id,
@@ -185,10 +231,11 @@ class AssemblyAIStreamingProvider(BaseTranscriptionProvider):
                         text=transcript_text,
                         is_final=end_of_turn,
                         turn_order=turn_order,
+                        segment_index=0 if end_of_turn else None,
                         start_ms=start_ms,
                         end_ms=end_ms,
-                        speaker_label=speaker_label,
-                        speaker_confidence=speaker_confidence,
+                        speaker_label=turn_speaker,
+                        speaker_confidence=turn_confidence,
                     )
                     await self.on_transcript(event)
 

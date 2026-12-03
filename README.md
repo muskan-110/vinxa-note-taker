@@ -132,3 +132,30 @@ The FastAPI server will be available at:
 - API Root: `http://localhost:8000`
 - Health Check: `http://localhost:8000/health`
 - Interactive Docs: `http://localhost:8000/docs`
+
+
+# Vinxa – Current Limitations
+
+## 1. Speaker Diarization
+- Speaker attribution may occasionally be inaccurate during overlapping speech or very short interruptions.
+- Word-level diarization depends on the transcription provider's output and may not always identify every speaker change correctly.
+- Unknown or uncertain speaker labels may occur.
+
+## 2. AI Meeting Notes and Extraction
+- Generated summaries may occasionally include unsupported contextual details.
+- Decisions and discussion points may sometimes be misclassified.
+- Action-item extraction may occasionally miss follow-ups or produce vague tasks.
+- Owner attribution may be inaccurate when responsibilities are implied rather than explicitly stated.
+- Relative deadlines and commitments may not always be extracted correctly.
+- Long transcripts may require further improvements to chunking and information merging.
+
+## 3. Current Scope
+- AI-generated meeting notes should be treated as drafts that users can review rather than guaranteed records of meeting outcomes.
+- The system prioritizes automated extraction and meeting productivity over perfect transcription and interpretation accuracy.
+
+## 4. Planned Improvements
+- Improve speaker attribution during interruptions and overlapping speech.
+- Improve decision and action-item extraction across different meeting types.
+- Add stronger transcript-grounding and output validation.
+- Improve long-meeting summarization and chunk merging.
+- Introduce user editing and correction capabilities for generated meeting notes.

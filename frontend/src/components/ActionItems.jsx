@@ -20,34 +20,45 @@ function ActionItems({ items = [] }) {
       </div>
 
       <div className="divide-y divide-slate-800/80">
-        {items.map((item) => (
-          <div
-            key={item.id}
-            className="py-3.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
-          >
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-slate-100">{item.task}</p>
-              <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
-                <span className="inline-flex items-center gap-1.5">
-                  <User className="h-3.5 w-3.5 text-slate-500" />
-                  {item.assignee}
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <CalendarClock className="h-3.5 w-3.5 text-slate-500" />
-                  {item.deadline}
-                </span>
-              </div>
-            </div>
+        {items.map((item, index) => {
+          const assignee = item.assignee || item.owner || 'Unassigned';
+          const deadline = item.deadline || 'No deadline';
+          const status = item.status || 'Pending';
 
-            <span
-              className={`self-start sm:self-center shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-                STATUS_BADGES[item.status] || STATUS_BADGES.Pending
-              }`}
+          return (
+            <div
+              key={item.id || index}
+              className="py-3.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
             >
-              {item.status}
-            </span>
-          </div>
-        ))}
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-slate-100">{item.task}</p>
+                {item.context && (
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    {item.context}
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400 pt-0.5">
+                  <span className="inline-flex items-center gap-1.5">
+                    <User className="h-3.5 w-3.5 text-slate-500" />
+                    {assignee}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <CalendarClock className="h-3.5 w-3.5 text-slate-500" />
+                    {deadline}
+                  </span>
+                </div>
+              </div>
+
+              <span
+                className={`self-start sm:self-center shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                  STATUS_BADGES[status] || STATUS_BADGES.Pending
+                }`}
+              >
+                {status}
+              </span>
+            </div>
+          );
+        })}
       </div>
     </section>
   );

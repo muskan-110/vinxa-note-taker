@@ -20,15 +20,27 @@ function MeetingSummary({ summary, discussionPoints = [] }) {
             </h2>
           </div>
           <ul className="space-y-2.5">
-            {discussionPoints.map((point, index) => (
-              <li
-                key={index}
-                className="flex items-start gap-3 text-sm text-slate-300 leading-relaxed"
-              >
-                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400" />
-                <span>{point}</span>
-              </li>
-            ))}
+            {discussionPoints.map((point, index) => {
+              const isObject = point && typeof point === 'object';
+              return (
+                <li
+                  key={index}
+                  className="flex items-start gap-3 text-sm text-slate-300 leading-relaxed"
+                >
+                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400" />
+                  {isObject ? (
+                    <div>
+                      <span className="font-medium text-white">
+                        {point.topic}:
+                      </span>{' '}
+                      <span>{point.details}</span>
+                    </div>
+                  ) : (
+                    <span>{point}</span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}

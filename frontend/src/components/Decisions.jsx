@@ -13,23 +13,31 @@ function Decisions({ decisions = [] }) {
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        {decisions.map((decision) => (
-          <div
-            key={decision.id}
-            className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-4 space-y-2"
-          >
-            <p className="text-sm font-medium text-white">{decision.title}</p>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              {decision.rationale}
-            </p>
-            {decision.owner && (
-              <div className="flex items-center gap-1.5 pt-1 text-xs text-emerald-300">
-                <UserCheck className="h-3.5 w-3.5" />
-                <span>Owner: {decision.owner}</span>
-              </div>
-            )}
-          </div>
-        ))}
+        {decisions.map((decision, index) => {
+          const title = decision.title || decision.decision;
+          const rationale = decision.rationale || null;
+          const owner = decision.owner || decision.speaker || null;
+
+          return (
+            <div
+              key={decision.id || index}
+              className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-4 space-y-2"
+            >
+              <p className="text-sm font-medium text-white">{title}</p>
+              {rationale && (
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  {rationale}
+                </p>
+              )}
+              {owner && (
+                <div className="flex items-center gap-1.5 pt-1 text-xs text-emerald-300">
+                  <UserCheck className="h-3.5 w-3.5" />
+                  <span>{owner}</span>
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
     </section>
   );
