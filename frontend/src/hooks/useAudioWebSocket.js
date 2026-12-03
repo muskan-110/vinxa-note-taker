@@ -151,7 +151,12 @@ export function useAudioWebSocket({ meetingId, source, onTranscript }) {
     }
   }, [source]);
 
-  const connect = useCallback(() => {
+  const connect = useCallback((meetingIdOverride) => {
+    const activeMeetingId = meetingIdOverride || meetingId;
+    if (!activeMeetingId) {
+      return Promise.reject(new Error('Missing meeting ID for WebSocket connection.'));
+    }
+
     if (clientRef.current) {
       const state = clientRef.current.getReadyState();
       if (state === WebSocket.OPEN) {
@@ -201,7 +206,7 @@ export function useAudioWebSocket({ meetingId, source, onTranscript }) {
     };
 
     const client = createAudioWebSocket({
-      meetingId,
+      meetingId: activeMeetingId,
       source,
       onMessage: (msg) => {
         if (!isMountedRef.current) return;

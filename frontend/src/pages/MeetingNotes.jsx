@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -10,6 +10,10 @@ import {
   FileText,
   CheckCircle2,
   AudioWaveform,
+  Loader2,
+  AlertCircle,
+  Sparkles,
+  RotateCcw,
 } from 'lucide-react';
 import Sidebar from '../components/Sidebar';
 import MeetingSummary from '../components/MeetingSummary';
@@ -19,14 +23,150 @@ import HighlightTimeline from '../components/HighlightTimeline';
 import TranscriptMessage from '../components/TranscriptMessage';
 import ShareModal from '../components/ShareModal';
 import EmptyState from '../components/EmptyState';
+import {
+  generateMeetingNotes,
+  getMeeting,
+  getMeetingNotes,
+  getMeetingTranscript,
+} from '../services/apiService';
+import { formatDuration } from '../utils/audioHelpers';
+import { formatSpeakerLabel } from '../utils/sampleTranscript';
 import { getMeetingNotesById } from '../utils/sampleMeetingNotes';
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function formatSeconds(seconds) {
+  if (seconds === null || seconds === undefined) return '00:00';
+  return formatDuration(seconds * 1000);
+}
+
+function formatDateDisplay(isoString) {
+  if (!isoString) return 'Unknown date';
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return 'Unknown date';
+  return d.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function mapDbSegment(row) {
+  return {
+    id: row.id,
+    turnKey: row.turn_key,
+    turnOrder: row.turn_order,
+    segmentIndex: row.segment_index,
+    source: row.source,
+    speaker: formatSpeakerLabel(row.speaker_label),
+    speakerLabel: row.speaker_label,
+    speakerConfidence: row.speaker_confidence,
+    timestamp:
+      row.start_time !== null && row.start_time !== undefined
+        ? formatDuration(row.start_time)
+        : null,
+    startMs: row.start_time,
+    endMs: row.end_time,
+    text: row.text,
+    isFinal: row.is_final,
+    highlighted: false,
+  };
+}
 
 function MeetingNotes() {
   const { id } = useParams();
-  const meeting = getMeetingNotesById(id);
+  const isUuid = UUID_REGEX.test(id || '');
+
+  const [meeting, setMeeting] = useState(() =>
+    isUuid ? null : getMeetingNotesById(id)
+  );
+  const [isLoading, setIsLoading] = useState(isUuid);
+  const [error, setError] = useState(null);
+  const [isGenerating, setIsGenerating] = useState(false);
 
   const [shareOpen, setShareOpen] = useState(false);
   const [exportNotice, setExportNotice] = useState(false);
+
+  const loadPersistedMeeting = useCallback(async () => {
+    if (!isUuid) {
+      setMeeting(getMeetingNotesById(id));
+      setIsLoading(false);
+      return;
+    }
+
+    setIsLoading(true);
+    setError(null);
+    try {
+      const [meetingData, transcriptRows, notesData] = await Promise.all([
+        getMeeting(id),
+        getMeetingTranscript(id),
+        getMeetingNotes(id),
+      ]);
+
+      const mappedTranscript = (transcriptRows || []).map(mapDbSegment);
+      const distinctSpeakers = Array.from(
+        new Set(mappedTranscript.map((s) => s.speaker).filter(Boolean))
+      );
+
+      setMeeting({
+        id: meetingData.id,
+        title: meetingData.title,
+        tag: meetingData.status === 'completed' ? 'Completed' : 'Active',
+        date: formatDateDisplay(meetingData.started_at || meetingData.created_at),
+        time: '',
+        duration: formatSeconds(meetingData.duration),
+        speakersCount: distinctSpeakers.length,
+        speakers: distinctSpeakers,
+        summary: notesData?.summary || null,
+        discussionPoints: notesData?.key_points || [],
+        decisions: notesData?.decisions || [],
+        actionItems: notesData?.action_items || [],
+        highlights: [],
+        transcript: mappedTranscript,
+        shareToken: meetingData.id,
+        isPersisted: true,
+      });
+    } catch (err) {
+      setError(err?.message || 'Unable to load meeting notes.');
+      setMeeting(null);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [id, isUuid]);
+
+  useEffect(() => {
+    loadPersistedMeeting();
+  }, [loadPersistedMeeting]);
+
+  const handleGenerateMissingNotes = async () => {
+    if (!meeting || isGenerating) return;
+    setIsGenerating(true);
+    setError(null);
+    try {
+      const generated = await generateMeetingNotes(meeting.id, {
+        title: meeting.title,
+        segments: meeting.transcript,
+      });
+      setMeeting((prev) =>
+        prev
+          ? {
+              ...prev,
+              summary: generated.summary,
+              discussionPoints: generated.key_points,
+              decisions: generated.decisions,
+              actionItems: generated.action_items,
+            }
+          : prev
+      );
+    } catch (err) {
+      setError(err?.message || 'Unable to generate meeting notes.');
+    } finally {
+      setIsGenerating(false);
+    }
+  };
 
   const handleExportClick = () => {
     setExportNotice(true);
@@ -53,11 +193,40 @@ function MeetingNotes() {
         </header>
 
         <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 lg:px-8 space-y-6">
-          {!meeting ? (
+          {isLoading ? (
+            <div className="flex items-center justify-center py-20 text-slate-400 gap-2.5 text-sm">
+              <Loader2 className="h-5 w-5 animate-spin text-indigo-400" />
+              Loading meeting notes...
+            </div>
+          ) : error && !meeting ? (
+            <EmptyState
+              icon={AlertCircle}
+              title="Unable to load meeting"
+              description={error}
+              action={
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={loadPersistedMeeting}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-500 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Retry
+                  </button>
+                  <Link
+                    to="/meetings"
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-medium text-slate-200"
+                  >
+                    Back to My Meetings
+                  </Link>
+                </div>
+              }
+            />
+          ) : !meeting ? (
             <EmptyState
               icon={FileText}
               title="Meeting notes not found"
-              description="The requested sample meeting could not be located."
+              description="The requested meeting could not be located."
               action={
                 <Link
                   to="/meetings"
@@ -111,6 +280,16 @@ function MeetingNotes() {
                   </div>
                 )}
 
+                {error && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300"
+                  >
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
                 <div>
                   <span className="inline-flex items-center rounded-md bg-indigo-500/10 border border-indigo-500/25 px-2.5 py-0.5 text-xs font-medium text-indigo-300 mb-2">
                     {meeting.tag}
@@ -123,7 +302,8 @@ function MeetingNotes() {
                 <div className="flex flex-wrap items-center gap-5 text-xs text-slate-400 pt-1 border-t border-slate-800/80">
                   <span className="inline-flex items-center gap-1.5">
                     <Calendar className="h-3.5 w-3.5 text-slate-500" />
-                    {meeting.date} · {meeting.time}
+                    {meeting.date}
+                    {meeting.time ? ` · ${meeting.time}` : ''}
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <Clock className="h-3.5 w-3.5 text-slate-500" />
@@ -131,22 +311,53 @@ function MeetingNotes() {
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <Users className="h-3.5 w-3.5 text-slate-500" />
-                    {meeting.speakersCount} speakers ({meeting.speakers.join(', ')})
+                    {meeting.speakersCount} speakers
+                    {meeting.speakers?.length > 0
+                      ? ` (${meeting.speakers.join(', ')})`
+                      : ''}
                   </span>
                 </div>
               </div>
 
-              {/* AI Summary & Key Discussion Points */}
-              <MeetingSummary
-                summary={meeting.summary}
-                discussionPoints={meeting.discussionPoints}
-              />
-
-              {/* Decisions */}
-              <Decisions decisions={meeting.decisions} />
-
-              {/* Action Items */}
-              <ActionItems items={meeting.actionItems} />
+              {meeting.summary ? (
+                <>
+                  <MeetingSummary
+                    summary={meeting.summary}
+                    discussionPoints={meeting.discussionPoints}
+                  />
+                  <Decisions decisions={meeting.decisions} />
+                  <ActionItems items={meeting.actionItems} />
+                </>
+              ) : (
+                <div className="rounded-2xl border border-dashed border-slate-800 bg-[#111827]/70 p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                  <div>
+                    <h2 className="text-sm font-semibold text-white">
+                      No AI meeting notes generated yet
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-1">
+                      Generate a summary, decisions, and action items from the saved transcript.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isGenerating || meeting.transcript.length === 0}
+                    onClick={handleGenerateMissingNotes}
+                    className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45 cursor-pointer shrink-0"
+                  >
+                    {isGenerating ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Generating...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Generate Meeting Notes
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
 
               {/* Highlights */}
               <HighlightTimeline highlights={meeting.highlights} />
@@ -162,15 +373,23 @@ function MeetingNotes() {
                   </span>
                 </div>
 
-                <div className="space-y-3">
-                  {meeting.transcript.map((segment) => (
-                    <TranscriptMessage
-                      key={segment.id}
-                      segment={segment}
-                      readOnly
-                    />
-                  ))}
-                </div>
+                {meeting.transcript.length > 0 ? (
+                  <div className="space-y-3">
+                    {meeting.transcript.map((segment) => (
+                      <TranscriptMessage
+                        key={segment.id}
+                        segment={segment}
+                        readOnly
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <EmptyState
+                    icon={FileText}
+                    title="No transcript segments saved"
+                    description="No finalized transcript segments were recorded for this meeting."
+                  />
+                )}
               </section>
             </>
           )}

@@ -133,6 +133,39 @@ The FastAPI server will be available at:
 - Health Check: `http://localhost:8000/health`
 - Interactive Docs: `http://localhost:8000/docs`
 
+### PostgreSQL Database Setup & Migrations
+
+1. **Install PostgreSQL locally:**
+   - Download and install PostgreSQL 15+ from [postgresql.org](https://www.postgresql.org/download/) (or via `winget install PostgreSQL.PostgreSQL` on Windows / `brew install postgresql` on macOS).
+   - Ensure the PostgreSQL service is running on port `5432`.
+
+2. **Create the `vinxa` database:**
+   ```bash
+   psql -U postgres -c "CREATE DATABASE vinxa;"
+   ```
+
+3. **Configure `DATABASE_URL` in `backend/.env`:**
+   ```env
+   DATABASE_URL=postgresql+psycopg://postgres:your_password@localhost:5432/vinxa
+   ```
+   *(For hosted environments, replace host, port, username, password, and database name with your provider's PostgreSQL connection string.)*
+
+4. **Run Alembic migrations:**
+   ```bash
+   cd backend
+   alembic upgrade head
+   ```
+   To roll back the latest migration:
+   ```bash
+   alembic downgrade -1
+   ```
+
+5. **Verify the database connection:**
+   ```bash
+   cd backend
+   python -c "from app.database import check_database_connection; print('DB OK:', check_database_connection())"
+   ```
+
 
 # Vinxa – Current Limitations
 

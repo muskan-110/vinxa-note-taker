@@ -6,6 +6,7 @@ class TranscriptSegmentInput(BaseModel):
     id: Optional[str] = None
     turn_key: Optional[str] = None
     turn_order: Optional[int] = None
+    segment_index: Optional[int] = None
     source: str = Field(..., pattern="^(microphone|tab)$")
     text: str
     is_final: bool = True

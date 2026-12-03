@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -13,7 +13,12 @@ import {
 } from 'lucide-react';
 import { formatDuration } from '../utils/audioHelpers';
 import { formatSpeakerLabel } from '../utils/sampleTranscript';
-import { generateMeetingNotes } from '../services/apiService';
+import {
+  createMeeting,
+  generateMeetingNotes,
+  saveTranscriptSegments,
+  updateMeeting,
+} from '../services/apiService';
 import { useMicrophone } from '../hooks/useMicrophone';
 import { useAudioRecorder } from '../hooks/useAudioRecorder';
 import { useTabAudio } from '../hooks/useTabAudio';
@@ -28,13 +33,16 @@ import ActionItems from '../components/ActionItems';
 import EmptyState from '../components/EmptyState';
 
 function Meeting() {
-  const [meetingId] = useState(
-    () => `meeting-${Math.random().toString(36).slice(2, 10)}`
-  );
+  const [meetingId, setMeetingId] = useState(null);
+  const meetingIdRef = useRef(null);
+  const isPersistentMeetingRef = useRef(false);
+  const [persistenceWarning, setPersistenceWarning] = useState(null);
   const [meetingTitle, setMeetingTitle] = useState(
     'Q4 Frontend Architecture & API Sync'
   );
   const [segments, setSegments] = useState([]);
+  const segmentsRef = useRef([]);
+  segmentsRef.current = segments;
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSource, setSelectedSource] = useState('All');
   const [generatedNotes, setGeneratedNotes] = useState(null);
@@ -180,6 +188,53 @@ function Meeting() {
     },
   });
 
+  const ensurePersistentMeeting = useCallback(async () => {
+    if (meetingIdRef.current) {
+      return meetingIdRef.current;
+    }
+    try {
+      const created = await createMeeting(meetingTitle);
+      meetingIdRef.current = created.id;
+      isPersistentMeetingRef.current = true;
+      setMeetingId(created.id);
+      setPersistenceWarning(null);
+      return created.id;
+    } catch (err) {
+      const fallbackId =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `meeting-${Math.random().toString(36).slice(2, 10)}`;
+      meetingIdRef.current = fallbackId;
+      isPersistentMeetingRef.current = false;
+      setMeetingId(fallbackId);
+      setPersistenceWarning(
+        err?.message || 'Database unavailable; running in temporary session mode.'
+      );
+      return fallbackId;
+    }
+  }, [meetingTitle]);
+
+  const syncMeetingCompletion = useCallback(
+    async (elapsedMsValue) => {
+      const activeId = meetingIdRef.current;
+      if (!activeId || !isPersistentMeetingRef.current) return;
+      try {
+        await updateMeeting(activeId, {
+          title: meetingTitle,
+          status: 'completed',
+          ended_at: new Date().toISOString(),
+          duration: Math.max(0, Math.floor((elapsedMsValue || 0) / 1000)),
+        });
+        if (segmentsRef.current.length > 0) {
+          await saveTranscriptSegments(activeId, segmentsRef.current);
+        }
+      } catch {
+        // Non-blocking; background WS worker also persists segments
+      }
+    },
+    [meetingTitle]
+  );
+
   const microphone = useMicrophone();
   const recorder = useAudioRecorder({
     acquireStream: microphone.acquireStream,
@@ -202,18 +257,21 @@ function Meeting() {
     onRecordingStop: async () => {
       await micPcm.stop();
       await micWs.stopStream();
+      await syncMeetingCompletion(recorder.elapsedMs);
     },
   });
 
   const handleStartMicRecording = async () => {
     micPcm.prepare();
-    await micWs.connect().catch(() => {});
+    const activeId = await ensurePersistentMeeting();
+    await micWs.connect(activeId).catch(() => {});
     await recorder.startRecording();
   };
 
   const tabAudio = useTabAudio({
     onStreamStart: async (stream) => {
-      await tabWs.connect().catch(() => {});
+      const activeId = await ensurePersistentMeeting();
+      await tabWs.connect(activeId).catch(() => {});
       const startedWs = tabWs.startStream({
         encoding: 'pcm_s16le',
         sampleRate: 16000,
@@ -225,6 +283,7 @@ function Meeting() {
     onStreamStop: async () => {
       await tabPcm.stop();
       await tabWs.stopStream();
+      await syncMeetingCompletion(recorder.elapsedMs);
     },
   });
 
@@ -299,10 +358,11 @@ function Meeting() {
 
   const handleGenerateNotes = async () => {
     if (!canGenerateNotes) return;
+    const activeId = await ensurePersistentMeeting();
     setIsGeneratingNotes(true);
     setNotesError(null);
     try {
-      const notes = await generateMeetingNotes(meetingId, {
+      const notes = await generateMeetingNotes(activeId, {
         title: meetingTitle,
         segments,
       });
@@ -356,6 +416,12 @@ function Meeting() {
         <div className="grid gap-6 lg:grid-cols-12 items-start">
           {/* Left Section – Live Transcript & Generated Notes */}
           <div className="lg:col-span-8 space-y-6">
+          {persistenceWarning && (
+            <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-300">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{persistenceWarning}</span>
+            </div>
+          )}
           <section className="rounded-2xl border border-slate-800 bg-[#111827] p-5 sm:p-6 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>

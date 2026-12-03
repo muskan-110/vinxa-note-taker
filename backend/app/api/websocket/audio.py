@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from app.services.persistence import TranscriptPersistenceWorker
 from app.services.transcription import (
     BaseTranscriptionProvider,
     TranscriptEvent,
@@ -52,12 +53,15 @@ async def _handle_audio_stream(
         "last_chunk_at": None,
     }
     transcription_provider: Optional[BaseTranscriptionProvider] = None
+    persistence_worker = TranscriptPersistenceWorker(meeting_id)
+    persistence_worker.start()
 
     async def forward_transcript(event: TranscriptEvent) -> None:
         try:
             await websocket.send_json(event.to_dict())
         except Exception:
             pass
+        persistence_worker.enqueue(event)
 
     async def forward_transcription_error(err_message: str) -> None:
         try:
@@ -245,6 +249,7 @@ async def _handle_audio_stream(
             pass
     finally:
         await close_transcription_provider()
+        await persistence_worker.close()
 
 
 @router.websocket("/ws/meetings/{meeting_id}/microphone")
