@@ -2,7 +2,9 @@ fastapi
 uvicorn[standard]
 python-dotenv
 pydantic
-websockets
+websockets>=14.0
 sqlalchemy
 alembic
 psycopg[binary]
+faiss-cpu
+numpy

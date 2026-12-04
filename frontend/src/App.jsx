@@ -3,6 +3,7 @@ import HomePage from './pages/HomePage';
 import Meeting from './pages/Meeting';
 import MeetingHistory from './pages/MeetingHistory';
 import MeetingNotes from './pages/MeetingNotes';
+import PastMeetingSearch from './pages/PastMeetingSearch';
 import SharedNotes from './pages/SharedNotes';
 
 function App() {
@@ -12,6 +13,7 @@ function App() {
       <Route path="/meeting" element={<Meeting />} />
       <Route path="/meetings" element={<MeetingHistory />} />
       <Route path="/meeting/:id" element={<MeetingNotes />} />
+      <Route path="/search" element={<PastMeetingSearch />} />
       <Route path="/shared/:token" element={<SharedNotes />} />
     </Routes>
   );

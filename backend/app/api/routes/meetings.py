@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.database import get_db
+from app.schemas.highlights import HighlightResponse, ProcessHighlightsRequest
 from app.schemas.meeting_notes import (
     GenerateNotesRequest,
     MeetingNotesResponse,
@@ -18,6 +19,16 @@ from app.schemas.meetings import (
     TranscriptBatchCreateRequest,
     TranscriptSegmentResponse,
 )
+from app.schemas.shared_links import (
+    CreateShareLinkRequest,
+    CreateShareLinkResponse,
+    ShareLinkSummary,
+)
+from app.services.highlights import (
+    HighlightExtractor,
+    get_meeting_highlights as db_get_meeting_highlights,
+    save_highlights as db_save_highlights,
+)
 from app.services.intelligence import IntelligenceManager, IntelligenceProviderError
 from app.services.persistence import (
     create_meeting as db_create_meeting,
@@ -29,6 +40,11 @@ from app.services.persistence import (
     save_generated_notes as db_save_generated_notes,
     save_transcript_segments as db_save_transcript_segments,
     update_meeting as db_update_meeting,
+)
+from app.services.persistence.sharing_service import (
+    create_shared_link as db_create_shared_link,
+    list_shared_links as db_list_shared_links,
+    revoke_shared_link as db_revoke_shared_link,
 )
 
 router = APIRouter(prefix="/api/meetings", tags=["Meetings"])
@@ -209,3 +225,120 @@ def get_notes(
     if not notes:
         raise HTTPException(status_code=404, detail="Meeting notes not found.")
     return notes
+
+
+# NOTE: Link-management endpoints currently follow Vinxa's unauthenticated MVP access model
+# and should be gated behind user authentication before multi-tenant public deployment.
+@router.post("/{meeting_id}/share", response_model=CreateShareLinkResponse, status_code=201)
+def create_meeting_share_link(
+    meeting_id: str,
+    payload: Optional[CreateShareLinkRequest] = None,
+    db: Session = Depends(get_db),
+) -> CreateShareLinkResponse:
+    meeting_uuid = parse_uuid(meeting_id)
+    if not meeting_uuid:
+        raise HTTPException(status_code=400, detail="Invalid meeting UUID.")
+
+    expires_in_hours = payload.expires_in_hours if payload else None
+    try:
+        return db_create_shared_link(
+            db,
+            meeting_id=meeting_uuid,
+            expires_in_hours=expires_in_hours,
+            frontend_base_url=settings.FRONTEND_URL,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/{meeting_id}/shares", response_model=list[ShareLinkSummary])
+def list_meeting_share_links(
+    meeting_id: str,
+    db: Session = Depends(get_db),
+) -> list[ShareLinkSummary]:
+    meeting_uuid = parse_uuid(meeting_id)
+    if not meeting_uuid:
+        raise HTTPException(status_code=400, detail="Invalid meeting UUID.")
+
+    links = db_list_shared_links(db, meeting_uuid)
+    if links is None:
+        raise HTTPException(status_code=404, detail="Meeting not found.")
+    return links
+
+
+@router.delete("/{meeting_id}/share/{share_id}", response_model=ShareLinkSummary)
+def revoke_meeting_share_link(
+    meeting_id: str,
+    share_id: str,
+    db: Session = Depends(get_db),
+) -> ShareLinkSummary:
+    meeting_uuid = parse_uuid(meeting_id)
+    share_uuid = parse_uuid(share_id)
+    if not meeting_uuid or not share_uuid:
+        raise HTTPException(status_code=400, detail="Invalid UUID.")
+
+    revoked = db_revoke_shared_link(
+        db, meeting_id=meeting_uuid, share_id=share_uuid
+    )
+    if not revoked:
+        raise HTTPException(status_code=404, detail="Share link not found.")
+    return revoked
+
+
+@router.get("/{meeting_id}/highlights", response_model=list[HighlightResponse])
+def get_highlights(
+    meeting_id: str,
+    db: Session = Depends(get_db),
+) -> list[HighlightResponse]:
+    meeting_uuid = parse_uuid(meeting_id)
+    if not meeting_uuid:
+        raise HTTPException(status_code=400, detail="Invalid meeting UUID.")
+
+    rows = db_get_meeting_highlights(db, meeting_uuid)
+    if rows is None:
+        raise HTTPException(status_code=404, detail="Meeting not found.")
+    return [HighlightResponse.model_validate(r) for r in rows]
+
+
+@router.post("/{meeting_id}/highlights/process", response_model=list[HighlightResponse])
+async def process_highlights(
+    meeting_id: str,
+    payload: ProcessHighlightsRequest,
+    db: Session = Depends(get_db),
+) -> list[HighlightResponse]:
+    meeting_uuid = parse_uuid(meeting_id)
+    if not meeting_uuid:
+        raise HTTPException(status_code=400, detail="Invalid meeting UUID.")
+
+    meeting = db_get_meeting(db, meeting_uuid)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Meeting not found.")
+
+    segments = list(payload.segments)
+    if not segments:
+        rows = db_get_meeting_transcript(db, meeting_uuid) or []
+        segments = [
+            TranscriptSegmentInput(
+                id=str(r.id),
+                turn_key=r.turn_key,
+                turn_order=r.turn_order,
+                segment_index=r.segment_index,
+                source=r.source,
+                text=r.text,
+                is_final=r.is_final,
+                speaker_label=r.speaker_label,
+                speaker_confidence=r.speaker_confidence,
+                start_ms=r.start_time,
+                end_ms=r.end_time,
+            )
+            for r in rows
+        ]
+
+    try:
+        extracted = await HighlightExtractor().extract_from_window(segments)
+        saved = db_save_highlights(db, meeting_uuid, extracted)
+        return [HighlightResponse.model_validate(r) for r in saved]
+    except IntelligenceProviderError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc

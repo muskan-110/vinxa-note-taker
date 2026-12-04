@@ -30,6 +30,7 @@ import RecordingStatus from '../components/RecordingStatus';
 import MeetingSummary from '../components/MeetingSummary';
 import Decisions from '../components/Decisions';
 import ActionItems from '../components/ActionItems';
+import HighlightTimeline from '../components/HighlightTimeline';
 import EmptyState from '../components/EmptyState';
 
 function Meeting() {
@@ -43,6 +44,7 @@ function Meeting() {
   const [segments, setSegments] = useState([]);
   const segmentsRef = useRef([]);
   segmentsRef.current = segments;
+  const [liveHighlights, setLiveHighlights] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSource, setSelectedSource] = useState('All');
   const [generatedNotes, setGeneratedNotes] = useState(null);
@@ -163,15 +165,33 @@ function Meeting() {
     });
   }, []);
 
+  const handleHighlightEvent = useCallback((highlight) => {
+    if (!highlight || !highlight.title) return;
+    setLiveHighlights((prev) => {
+      if (
+        prev.some(
+          (h) =>
+            (highlight.id && h.id === highlight.id) ||
+            (highlight.dedup_hash && h.dedup_hash === highlight.dedup_hash)
+        )
+      ) {
+        return prev;
+      }
+      return [...prev, highlight];
+    });
+  }, []);
+
   const micWs = useAudioWebSocket({
     meetingId,
     source: 'microphone',
     onTranscript: handleTranscriptEvent,
+    onHighlight: handleHighlightEvent,
   });
   const tabWs = useAudioWebSocket({
     meetingId,
     source: 'tab',
     onTranscript: handleTranscriptEvent,
+    onHighlight: handleHighlightEvent,
   });
 
   const micPcm = usePcmStreamer({
@@ -568,6 +588,13 @@ function Meeting() {
               </button>
             </div>
           )}
+
+          <HighlightTimeline
+            highlights={liveHighlights}
+            title="Live Highlights"
+            isProcessing={isMicActive || isTabActive}
+            showEmpty={isMicActive || isTabActive || liveHighlights.length > 0}
+          />
 
           {generatedNotes && (
             <div className="space-y-6">

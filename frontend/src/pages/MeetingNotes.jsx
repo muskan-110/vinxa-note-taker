@@ -26,6 +26,7 @@ import EmptyState from '../components/EmptyState';
 import {
   generateMeetingNotes,
   getMeeting,
+  getMeetingHighlights,
   getMeetingNotes,
   getMeetingTranscript,
 } from '../services/apiService';
@@ -100,11 +101,13 @@ function MeetingNotes() {
     setIsLoading(true);
     setError(null);
     try {
-      const [meetingData, transcriptRows, notesData] = await Promise.all([
-        getMeeting(id),
-        getMeetingTranscript(id),
-        getMeetingNotes(id),
-      ]);
+      const [meetingData, transcriptRows, notesData, highlightRows] =
+        await Promise.all([
+          getMeeting(id),
+          getMeetingTranscript(id),
+          getMeetingNotes(id),
+          getMeetingHighlights(id).catch(() => []),
+        ]);
 
       const mappedTranscript = (transcriptRows || []).map(mapDbSegment);
       const distinctSpeakers = Array.from(
@@ -124,7 +127,7 @@ function MeetingNotes() {
         discussionPoints: notesData?.key_points || [],
         decisions: notesData?.decisions || [],
         actionItems: notesData?.action_items || [],
-        highlights: [],
+        highlights: highlightRows || [],
         transcript: mappedTranscript,
         shareToken: meetingData.id,
         isPersisted: true,
@@ -402,6 +405,9 @@ function MeetingNotes() {
           onClose={() => setShareOpen(false)}
           shareToken={meeting.shareToken}
           meetingTitle={meeting.title}
+          meetingId={meeting.id}
+          isPersisted={Boolean(meeting.isPersisted)}
+          hasNotes={Boolean(meeting.summary)}
         />
       )}
     </div>

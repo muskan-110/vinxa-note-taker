@@ -30,6 +30,9 @@ function Navbar() {
           <NavLink to="/meetings" className={navLinkClass}>
             My Meetings
           </NavLink>
+          <NavLink to="/search" className={navLinkClass}>
+            Ask Meetings
+          </NavLink>
           <a
             href="/#how-it-works"
             className="text-sm font-medium text-slate-400 hover:text-slate-100 transition-colors"

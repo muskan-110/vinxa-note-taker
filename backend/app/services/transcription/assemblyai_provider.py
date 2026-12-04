@@ -115,8 +115,15 @@ class AssemblyAIStreamingProvider(BaseTranscriptionProvider):
                 f"AssemblyAI rejected WebSocket connection (HTTP {status_code})."
             ) from exc
         except Exception as exc:
+            logger.exception(
+                "AssemblyAI WebSocket connection failed | meeting_id=%s | source=%s | error_type=%s",
+                self.meeting_id,
+                self.source,
+                type(exc).__name__,
+            )
             raise RuntimeError(
-                "Unable to connect to AssemblyAI streaming service."
+                "Unable to connect to AssemblyAI streaming service "
+                f"({type(exc).__name__}: {exc})."
             ) from exc
 
         self._terminated_event.clear()

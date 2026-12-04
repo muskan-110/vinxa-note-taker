@@ -15,7 +15,7 @@ const INITIAL_METRICS = {
   lastChunkAt: null,
 };
 
-export function useAudioWebSocket({ meetingId, source, onTranscript }) {
+export function useAudioWebSocket({ meetingId, source, onTranscript, onHighlight }) {
   const [status, setStatus] = useState('not_connected');
   const [metrics, setMetrics] = useState(INITIAL_METRICS);
   const [error, setError] = useState(null);
@@ -29,10 +29,15 @@ export function useAudioWebSocket({ meetingId, source, onTranscript }) {
   const connectResolverRef = useRef(null);
   const stopResolverRef = useRef(null);
   const onTranscriptRef = useRef(onTranscript);
+  const onHighlightRef = useRef(onHighlight);
 
   useEffect(() => {
     onTranscriptRef.current = onTranscript;
   }, [onTranscript]);
+
+  useEffect(() => {
+    onHighlightRef.current = onHighlight;
+  }, [onHighlight]);
 
   const clearPendingResolvers = useCallback((connectErr = null) => {
     if (connectResolverRef.current) {
@@ -225,6 +230,10 @@ export function useAudioWebSocket({ meetingId, source, onTranscript }) {
         } else if (msg.type === 'transcript') {
           if (onTranscriptRef.current) {
             onTranscriptRef.current(msg);
+          }
+        } else if (msg.type === 'highlight') {
+          if (onHighlightRef.current && msg.highlight) {
+            onHighlightRef.current(msg.highlight);
           }
         } else if (msg.type === 'status_update') {
           setMetrics((prev) => ({

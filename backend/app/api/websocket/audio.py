@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from app.services.highlights import LiveHighlightWorker
 from app.services.persistence import TranscriptPersistenceWorker
 from app.services.transcription import (
     BaseTranscriptionProvider,
@@ -56,12 +57,31 @@ async def _handle_audio_stream(
     persistence_worker = TranscriptPersistenceWorker(meeting_id)
     persistence_worker.start()
 
+    async def forward_highlight(highlight_payload: dict) -> None:
+        try:
+            await websocket.send_json(
+                {
+                    "type": "highlight",
+                    "meeting_id": meeting_id,
+                    "source": source,
+                    "highlight": highlight_payload,
+                }
+            )
+        except Exception:
+            pass
+
+    highlight_worker = LiveHighlightWorker(
+        meeting_id, on_highlight=forward_highlight
+    )
+    highlight_worker.start()
+
     async def forward_transcript(event: TranscriptEvent) -> None:
         try:
             await websocket.send_json(event.to_dict())
         except Exception:
             pass
         persistence_worker.enqueue(event)
+        highlight_worker.enqueue(event)
 
     async def forward_transcription_error(err_message: str) -> None:
         try:
@@ -250,6 +270,7 @@ async def _handle_audio_stream(
     finally:
         await close_transcription_provider()
         await persistence_worker.close()
+        await highlight_worker.close()
 
 
 @router.websocket("/ws/meetings/{meeting_id}/microphone")

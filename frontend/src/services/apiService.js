@@ -153,3 +153,108 @@ export async function generateMeetingNotes(meetingId, { title, segments }) {
     );
   }
 }
+
+export async function createShareLink(meetingId, { expiresInHours = null } = {}) {
+  try {
+    const response = await apiClient.post(
+      `/api/meetings/${encodeURIComponent(meetingId)}/share`,
+      { expires_in_hours: expiresInHours || null }
+    );
+    return response.data;
+  } catch (err) {
+    throw new Error(extractApiError(err, 'Unable to create share link.'));
+  }
+}
+
+export async function listShareLinks(meetingId) {
+  try {
+    const response = await apiClient.get(
+      `/api/meetings/${encodeURIComponent(meetingId)}/shares`
+    );
+    return response.data;
+  } catch (err) {
+    throw new Error(extractApiError(err, 'Unable to load share links.'));
+  }
+}
+
+export async function revokeShareLink(meetingId, shareId) {
+  try {
+    const response = await apiClient.delete(
+      `/api/meetings/${encodeURIComponent(meetingId)}/share/${encodeURIComponent(shareId)}`
+    );
+    return response.data;
+  } catch (err) {
+    throw new Error(extractApiError(err, 'Unable to revoke share link.'));
+  }
+}
+
+export async function getPublicSharedNotes(token) {
+  try {
+    const response = await apiClient.get(
+      `/api/shared/${encodeURIComponent(token)}`
+    );
+    return response.data;
+  } catch (err) {
+    if (err?.response?.status === 404) {
+      throw new Error('This share link is invalid, expired, or has been revoked.');
+    }
+    throw new Error(
+      extractApiError(err, 'Unable to load shared meeting notes.')
+    );
+  }
+}
+
+export async function getMeetingHighlights(meetingId) {
+  try {
+    const response = await apiClient.get(
+      `/api/meetings/${encodeURIComponent(meetingId)}/highlights`
+    );
+    return response.data;
+  } catch (err) {
+    throw new Error(extractApiError(err, 'Unable to load meeting highlights.'));
+  }
+}
+
+export async function queryPastMeetings({
+  question,
+  meetingId = null,
+  dateFrom = null,
+  dateTo = null,
+  topK = 6,
+}) {
+  try {
+    const response = await apiClient.post('/api/rag/query', {
+      question,
+      meeting_id: meetingId || null,
+      date_from: dateFrom || null,
+      date_to: dateTo || null,
+      top_k: topK,
+    });
+    return response.data;
+  } catch (err) {
+    throw new Error(
+      extractApiError(err, 'Unable to search past meetings right now.')
+    );
+  }
+}
+
+export async function rebuildRagIndex(meetingId = null) {
+  try {
+    const response = await apiClient.post('/api/rag/index', {
+      meeting_id: meetingId || null,
+      rebuild: !meetingId,
+    });
+    return response.data;
+  } catch (err) {
+    throw new Error(extractApiError(err, 'Unable to index meetings for search.'));
+  }
+}
+
+export async function getRagIndexStatus() {
+  try {
+    const response = await apiClient.get('/api/rag/index/status');
+    return response.data;
+  } catch (err) {
+    throw new Error(extractApiError(err, 'Unable to check search index status.'));
+  }
+}

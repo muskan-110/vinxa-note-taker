@@ -50,6 +50,13 @@ class Settings:
     DB_POOL_TIMEOUT: int = int(os.getenv("DB_POOL_TIMEOUT", "30"))
     DB_ECHO: bool = _parse_bool(os.getenv("DB_ECHO", "false"), default=False)
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "http://localhost:5173").strip().rstrip("/")
+    EMBEDDING_PROVIDER: str = os.getenv("EMBEDDING_PROVIDER", "gemini").strip()
+    EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "gemini-embedding-001").strip()
+    FAISS_INDEX_DIR: str = os.getenv(
+        "FAISS_INDEX_DIR", str(BACKEND_DIR / "faiss_index")
+    ).strip()
+    RAG_CHUNK_MAX_CHARS: int = int(os.getenv("RAG_CHUNK_MAX_CHARS", "900"))
+    RAG_CHUNK_OVERLAP_SEGMENTS: int = int(os.getenv("RAG_CHUNK_OVERLAP_SEGMENTS", "1"))
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development").strip()
 
 

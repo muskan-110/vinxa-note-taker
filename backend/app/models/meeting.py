@@ -11,6 +11,7 @@ from app.database.session import Base
 if TYPE_CHECKING:
     from app.models.action_item import ActionItem
     from app.models.decision import Decision
+    from app.models.meeting_highlight import MeetingHighlight
     from app.models.meeting_note import MeetingNote
     from app.models.shared_link import SharedLink
     from app.models.transcript_segment import TranscriptSegment
@@ -71,4 +72,10 @@ class Meeting(Base):
         back_populates="meeting",
         cascade="all, delete-orphan",
         passive_deletes=True,
+    )
+    highlights: Mapped[List["MeetingHighlight"]] = relationship(
+        back_populates="meeting",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="MeetingHighlight.start_time.asc().nullslast(), MeetingHighlight.created_at.asc()",
     )

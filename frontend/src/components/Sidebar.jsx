@@ -4,6 +4,7 @@ import {
   FolderKanban,
   Home,
   Plus,
+  Search,
   Share2,
 } from 'lucide-react';
 
@@ -46,6 +47,10 @@ function Sidebar() {
         <NavLink to="/meetings" className={linkClass}>
           <FolderKanban className="h-4 w-4" />
           My Meetings
+        </NavLink>
+        <NavLink to="/search" className={linkClass}>
+          <Search className="h-4 w-4" />
+          Ask Past Meetings
         </NavLink>
         <NavLink to="/shared/vnx-q4-arch-8f2a" className={linkClass}>
           <Share2 className="h-4 w-4" />

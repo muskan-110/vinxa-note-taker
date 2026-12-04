@@ -2,6 +2,7 @@ from app.database.session import Base
 from app.models.action_item import ActionItem
 from app.models.decision import Decision
 from app.models.meeting import Meeting
+from app.models.meeting_highlight import MeetingHighlight
 from app.models.meeting_note import MeetingNote
 from app.models.shared_link import SharedLink
 from app.models.transcript_segment import TranscriptSegment
@@ -14,4 +15,5 @@ __all__ = [
     "Decision",
     "ActionItem",
     "SharedLink",
+    "MeetingHighlight",
 ]
