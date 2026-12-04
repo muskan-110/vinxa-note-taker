@@ -1,194 +1,342 @@
-# Vinxa – AI-Powered Real-Time Meeting Assistant
+# Vinxa – AI-Powered Meeting Assistant
 
-**Vinxa** — *"Open a tab. Start talking."*
+**Open a tab. Start talking.**
 
-Vinxa is a browser-based AI meeting assistant that records conversations, generates live transcripts, identifies speakers, and automatically creates structured meeting notes.
+Vinxa is an AI-powered meeting assistant that transforms conversations into structured, searchable and actionable knowledge. It captures audio from microphones and shared browser tabs, generates real-time transcripts with speaker identification, extracts meeting insights and allows users to search across previous meetings using natural language.
 
-## Problem Statement
+---
 
-Remote and hybrid teams spend hours in meetings and often struggle to capture accurate notes, decisions, and action items without installing intrusive desktop bots or software. Vinxa solves this by running directly in desktop Google Chrome or Microsoft Edge—capturing microphone and shared browser-tab audio, streaming live transcripts with speaker labels and timestamps, and generating structured summaries and shareable notes.
+## Table of Contents
 
-## Main Features
+- [Overview](#overview)
+- [Features](#features)
+- [Technology Stack](#technology-stack)
+- [System Architecture](#system-architecture)
+- [How It Works](#how-it-works)
+- [Project Structure](#project-structure)
+- [Getting Started](#getting-started)
+- [Environment Variables](#environment-variables)
+- [Database Setup](#database-setup)
+- [Running the Application](#running-the-application)
+- [AI and RAG Pipeline](#ai-and-rag-pipeline)
+- [API Overview](#api-overview)
+- [Deployment Considerations](#deployment-considerations)
+- [Current Limitations](#current-limitations)
+- [Future Improvements](#future-improvements)
 
-- **Zero-install browser experience** on desktop Google Chrome and Microsoft Edge.
-- **Microphone & browser-tab audio capture** via Web Audio and MediaRecorder APIs.
-- **Real-time live transcription** (< 2s latency) with speaker diarization and timestamps.
-- **Automated structured meeting notes**: summary, key discussion points, decisions, action items, owners, and deadlines.
-- **Shareable read-only links** for meeting notes.
-- **Modular AI & storage layer** designed for swappable STT/LLM providers and local SQLite persistence.
+---
+
+## Overview
+
+Meetings generate valuable information, but important decisions, responsibilities and deadlines often get lost in lengthy conversations.
+
+Vinxa addresses this problem by automating the meeting documentation process.
+
+Instead of simply recording conversations, Vinxa:
+
+1. Captures microphone and browser-tab audio.
+2. Transcribes conversations in real time.
+3. Identifies different speakers.
+4. Generates summaries, decisions and action items.
+5. Extracts important moments through live highlights.
+6. Stores meeting information for future access.
+7. Allows users to ask questions about previous meetings.
+8. Provides shareable, read-only meeting notes.
+
+The goal is to make meeting information accessible and actionable even after the conversation ends.
+
+---
+
+## Features
+
+### 1. Real-Time Audio Capture
+
+- Capture audio from the user's microphone.
+- Capture audio from a shared browser tab.
+- Support independent microphone and browser-tab audio streams.
+- Stream audio chunks to the backend using WebSockets.
+
+### 2. Live Speech-to-Text
+
+- Real-time transcription powered by AssemblyAI Streaming.
+- Display partial and finalized transcript segments.
+- Speaker diarization to distinguish different speakers.
+- Timestamps and audio-source information for transcript segments.
+
+### 3. AI Meeting Intelligence
+
+Powered by Google Gemini.
+
+Automatically generates:
+
+- Meeting summaries.
+- Key discussion points.
+- Decisions.
+- Action items.
+- Conclusions.
+
+### 4. Live Meeting Highlights
+
+Identify important moments from finalized transcript segments.
+
+Supported highlight categories:
+
+- Decisions
+- Actions
+- Deadlines
+- Key points
+- Risks
+- Blockers
+- Questions
+
+Highlights are processed asynchronously and persisted for later access.
+
+### 5. Persistent Meeting History
+
+PostgreSQL stores:
+
+- Meeting information.
+- Transcript segments.
+- Generated notes.
+- Decisions.
+- Action items.
+- Shared links.
+- Meeting highlights.
+
+Users can revisit previous meetings without losing their saved information after restarting the application.
+
+### 6. Shareable Meeting Notes
+
+- Generate secure shareable links.
+- Access shared notes through a public read-only page.
+- Revoke existing share links.
+- Keep shared notes separate from private meeting management functionality.
+
+### 7. Ask Past Meetings – RAG Search
+
+Vinxa uses Retrieval-Augmented Generation (RAG) to make previous meeting conversations searchable.
+
+Users can ask natural-language questions such as:
+
+- What did we decide about the project deadline?
+- What tasks were discussed?
+- What blockers were mentioned?
+- What was discussed about the marketing budget?
+
+The system retrieves relevant meeting content using embeddings and FAISS, then uses Gemini to generate an answer grounded in the retrieved information.
+
+---
 
 ## Technology Stack
 
-### Frontend
-- React.js (JavaScript)
-- Vite
-- Tailwind CSS (`@tailwindcss/vite`)
-- React Router DOM
-- Axios
-- Lucide React
+| Layer | Technology | Purpose |
+|---|---|---|
+| Frontend | React + Vite | User interface |
+| Language | JavaScript | Frontend development |
+| Styling | Tailwind CSS | UI styling |
+| Routing | React Router | Client-side navigation |
+| HTTP Client | Axios | REST API communication |
+| Icons | Lucide React | Interface icons |
+| Backend | Python + FastAPI | Application backend |
+| Server | Uvicorn | ASGI application server |
+| Communication | WebSockets | Real-time audio and transcript streaming |
+| Database | PostgreSQL 17 | Persistent meeting storage |
+| ORM | SQLAlchemy 2.x | Database interaction |
+| Migrations | Alembic | Database schema management |
+| Driver | Psycopg 3 | PostgreSQL connectivity |
+| Speech-to-Text | AssemblyAI Streaming v3 | Live transcription and diarization |
+| LLM | Google Gemini | Meeting intelligence and answer generation |
+| Vector Search | FAISS | Semantic similarity search |
+| Embeddings | Gemini Embeddings / Sentence Transformers | Text vectorization |
 
-### Backend
-- Python
-- FastAPI
-- Uvicorn
-- WebSockets
-- Pydantic
-- Python-dotenv
+---
 
-### Database (Planned)
-- SQLite (`backend/vinxa.db`)
-- SQLAlchemy ORM
-- Alembic
+## System Architecture
 
-## Project Folder Structure
+Vinxa follows a layered architecture.
+
+### Frontend Layer
+
+The React application handles:
+
+- Audio capture.
+- Recording controls.
+- Live transcript display.
+- Meeting history.
+- Meeting notes.
+- Highlights.
+- Shareable notes.
+- Past meeting search.
+
+### Backend Layer
+
+FastAPI coordinates:
+
+- REST API requests.
+- WebSocket audio streaming.
+- AssemblyAI integration.
+- Gemini integration.
+- Background processing.
+- PostgreSQL persistence.
+- FAISS indexing and retrieval.
+
+### AI Processing Layer
+
+**AssemblyAI:** Processes audio streams and generates transcripts with speaker diarization.
+
+**Gemini:** Generates meeting summaries, decisions, action items, highlights and RAG answers.
+
+**FAISS:** Retrieves semantically relevant meeting content using vector similarity search.
+
+**PostgreSQL:** Remains the persistent source of truth for meeting information.
+
+---
+
+## How It Works
+
+### Real-Time Transcription Pipeline
+
+1. The user starts a meeting.
+2. The browser captures microphone and/or shared-tab audio.
+3. Audio is processed into supported PCM chunks.
+4. The frontend streams audio to FastAPI through WebSockets.
+5. FastAPI forwards the audio to AssemblyAI.
+6. AssemblyAI returns partial and finalized transcript events.
+7. Transcript events are displayed in the frontend.
+8. Finalized transcript segments are queued for asynchronous persistence in PostgreSQL.
+
+### Meeting Intelligence Pipeline
+
+1. The meeting transcript is collected.
+2. Gemini processes the transcript.
+3. Structured meeting notes are generated.
+4. Summaries, decisions and action items are saved in PostgreSQL.
+5. Live highlights are extracted from finalized transcript windows.
+
+### Past Meeting Search Pipeline
+
+1. Meeting transcripts and notes are divided into contextual chunks.
+2. An embedding model converts the chunks into numerical vectors.
+3. FAISS indexes the vectors.
+4. A user submits a natural-language question.
+5. The question is converted into an embedding.
+6. FAISS retrieves relevant meeting chunks.
+7. Retrieved context is passed to Gemini.
+8. Gemini generates an answer with supporting meeting references.
+
+---
+
+## Project Structure
+
+The project is organized into separate frontend and backend directories.
 
 ```text
 vinxa_note_taker/
+│
 ├── frontend/
 │   ├── public/
 │   ├── src/
-│   │   ├── assets/
 │   │   ├── components/
 │   │   ├── pages/
-│   │   │   └── HomePage.jsx
-│   │   ├── hooks/
 │   │   ├── services/
-│   │   ├── context/
-│   │   ├── utils/
-│   │   ├── styles/
-│   │   │   └── global.css
-│   │   ├── App.jsx
-│   │   └── main.jsx
-│   ├── index.html
+│   │   ├── hooks/
+│   │   └── ...
 │   ├── package.json
 │   └── vite.config.js
+│
 ├── backend/
 │   ├── app/
-│   │   ├── __init__.py
-│   │   ├── main.py
 │   │   ├── api/
-│   │   │   ├── __init__.py
-│   │   │   ├── routes/
-│   │   │   │   └── __init__.py
-│   │   │   └── websocket/
-│   │   │       └── __init__.py
 │   │   ├── core/
-│   │   │   └── __init__.py
-│   │   ├── services/
-│   │   │   └── __init__.py
-│   │   ├── providers/
-│   │   │   └── __init__.py
+│   │   ├── database/
 │   │   ├── models/
-│   │   │   └── __init__.py
 │   │   ├── schemas/
-│   │   │   └── __init__.py
-│   │   └── database/
-│   │       └── __init__.py
+│   │   ├── services/
+│   │   │   ├── highlights/
+│   │   │   └── rag/
+│   │   ├── ...
+│   │
+│   ├── alembic/
 │   ├── requirements.txt
+│   ├── alembic.ini
 │   └── .env.example
-├── .env.example
-├── .gitignore
+│
 └── README.md
 ```
 
-## Setup & Running Locally
+*Note: This is a conceptual structure. Preserve the actual directory and file names present in the repository.*
 
-### Frontend Setup
+---
+
+## Getting Started
+
+### Prerequisites
+
+Install the following before running Vinxa:
+
+- Python 3.11+ (use a version compatible with the project's installed dependencies).
+- Node.js and npm.
+- PostgreSQL 17 or a compatible hosted PostgreSQL instance.
+- Git.
+- AssemblyAI API key.
+- Google Gemini API key.
+
+### 1. Clone the Repository
 
 ```bash
-cd frontend
-npm install
-npm run dev
+git clone <YOUR_REPOSITORY_URL>
+cd vinxa_note_taker
 ```
 
-The React application will be available at `http://localhost:5173`.
+### 2. Backend Setup
 
-### Backend Setup
+Open a terminal in the project root.
 
-```bash
+```powershell
 cd backend
+```
+
+Create a Python virtual environment:
+
+```powershell
 python -m venv .venv
 ```
 
-Activate the Python virtual environment:
+Activate it:
 
-- **Windows (PowerShell):**
-  ```powershell
-  .venv\Scripts\Activate.ps1
-  ```
-- **macOS / Linux:**
-  ```bash
-  source .venv/bin/activate
-  ```
-
-Install dependencies and run FastAPI:
-
-```bash
-pip install -r requirements.txt
-uvicorn app.main:app --reload
+```powershell
+.venv\Scripts\Activate.ps1
 ```
 
-The FastAPI server will be available at:
-- API Root: `http://localhost:8000`
-- Health Check: `http://localhost:8000/health`
-- Interactive Docs: `http://localhost:8000/docs`
+Install backend dependencies:
 
-### PostgreSQL Database Setup & Migrations
+```powershell
+pip install -r requirements.txt
+```
 
-1. **Install PostgreSQL locally:**
-   - Download and install PostgreSQL 15+ from [postgresql.org](https://www.postgresql.org/download/) (or via `winget install PostgreSQL.PostgreSQL` on Windows / `brew install postgresql` on macOS).
-   - Ensure the PostgreSQL service is running on port `5432`.
+### 3. Frontend Setup
 
-2. **Create the `vinxa` database:**
-   ```bash
-   psql -U postgres -c "CREATE DATABASE vinxa;"
-   ```
+Open another terminal:
 
-3. **Configure `DATABASE_URL` in `backend/.env`:**
-   ```env
-   DATABASE_URL=postgresql+psycopg://postgres:your_password@localhost:5432/vinxa
-   ```
-   *(For hosted environments, replace host, port, username, password, and database name with your provider's PostgreSQL connection string.)*
+```powershell
+cd frontend
+```
 
-4. **Run Alembic migrations:**
-   ```bash
-   cd backend
-   alembic upgrade head
-   ```
-   To roll back the latest migration:
-   ```bash
-   alembic downgrade -1
-   ```
+Install dependencies:
 
-5. **Verify the database connection:**
-   ```bash
-   cd backend
-   python -c "from app.database import check_database_connection; print('DB OK:', check_database_connection())"
-   ```
+```powershell
+npm install
+```
 
+For reproducible installations when a package-lock.json is present, use:
 
-# Vinxa – Current Limitations
+```powershell
+npm ci
+```
 
-## 1. Speaker Diarization
-- Speaker attribution may occasionally be inaccurate during overlapping speech or very short interruptions.
-- Word-level diarization depends on the transcription provider's output and may not always identify every speaker change correctly.
-- Unknown or uncertain speaker labels may occur.
+---
 
-## 2. AI Meeting Notes and Extraction
-- Generated summaries may occasionally include unsupported contextual details.
-- Decisions and discussion points may sometimes be misclassified.
-- Action-item extraction may occasionally miss follow-ups or produce vague tasks.
-- Owner attribution may be inaccurate when responsibilities are implied rather than explicitly stated.
-- Relative deadlines and commitments may not always be extracted correctly.
-- Long transcripts may require further improvements to chunking and information merging.
+## Environment Variables
 
-## 3. Current Scope
-- AI-generated meeting notes should be treated as drafts that users can review rather than guaranteed records of meeting outcomes.
-- The system prioritizes automated extraction and meeting productivity over perfect transcription and interpretation accuracy.
+Create a `.env` file inside the backend directory.
 
-## 4. Planned Improvements
-- Improve speaker attribution during interruptions and overlapping speech.
-- Improve decision and action-item extraction across different meeting types.
-- Add stronger transcript-grounding and output validation.
-- Improve long-meeting summarization and chunk merging.
-- Introduce user editing and correction capabilities for generated meeting notes.
