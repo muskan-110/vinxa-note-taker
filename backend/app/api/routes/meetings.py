@@ -24,6 +24,10 @@ from app.schemas.shared_links import (
     CreateShareLinkResponse,
     ShareLinkSummary,
 )
+from app.schemas.speaker_mappings import (
+    SpeakerMappingBatchRequest,
+    SpeakerMappingResponse,
+)
 from app.services.highlights import (
     HighlightExtractor,
     get_meeting_highlights as db_get_meeting_highlights,
@@ -46,6 +50,11 @@ from app.services.persistence.sharing_service import (
     list_shared_links as db_list_shared_links,
     revoke_shared_link as db_revoke_shared_link,
 )
+from app.services.persistence.speaker_service import (
+    list_speaker_mappings as db_list_speaker_mappings,
+    upsert_speaker_mappings as db_upsert_speaker_mappings,
+)
+from app.services.rag import rag_service
 
 router = APIRouter(prefix="/api/meetings", tags=["Meetings"])
 
@@ -108,6 +117,11 @@ def update_meeting(
     meeting = db_update_meeting(db, meeting_uuid, payload)
     if not meeting:
         raise HTTPException(status_code=404, detail="Meeting not found.")
+    if payload.title is not None:
+        try:
+            rag_service.update_meeting_title(meeting_uuid, meeting.title)
+        except Exception:
+            pass
     return meeting
 
 
@@ -342,3 +356,43 @@ async def process_highlights(
         return [HighlightResponse.model_validate(r) for r in saved]
     except IntelligenceProviderError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get("/{meeting_id}/speakers", response_model=list[SpeakerMappingResponse])
+def get_meeting_speakers(
+    meeting_id: str,
+    db: Session = Depends(get_db),
+) -> list[SpeakerMappingResponse]:
+    meeting_uuid = parse_uuid(meeting_id)
+    if not meeting_uuid:
+        raise HTTPException(status_code=400, detail="Invalid meeting UUID.")
+
+    rows = db_list_speaker_mappings(db, meeting_uuid)
+    if rows is None:
+        raise HTTPException(status_code=404, detail="Meeting not found.")
+    return [SpeakerMappingResponse.model_validate(r) for r in rows]
+
+
+@router.put("/{meeting_id}/speakers", response_model=list[SpeakerMappingResponse])
+def update_meeting_speakers(
+    meeting_id: str,
+    payload: SpeakerMappingBatchRequest,
+    db: Session = Depends(get_db),
+) -> list[SpeakerMappingResponse]:
+    meeting_uuid = parse_uuid(meeting_id)
+    if not meeting_uuid:
+        raise HTTPException(status_code=400, detail="Invalid meeting UUID.")
+
+    try:
+        rows = db_upsert_speaker_mappings(db, meeting_uuid, payload.mappings)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    # Refresh indexed chunks for this meeting if already in FAISS (non-fatal)
+    if rag_service.store.has_meeting(str(meeting_uuid)):
+        try:
+            rag_service.index_single_meeting(db, meeting_uuid)
+        except Exception:
+            pass
+
+    return [SpeakerMappingResponse.model_validate(r) for r in rows]

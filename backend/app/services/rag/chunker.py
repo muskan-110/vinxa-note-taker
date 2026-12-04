@@ -1,10 +1,29 @@
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.models.action_item import ActionItem
 from app.models.decision import Decision
 from app.models.meeting import Meeting
 from app.models.meeting_note import MeetingNote
 from app.models.transcript_segment import TranscriptSegment
+
+
+def _resolve_speaker(
+    source: Optional[str],
+    raw_label: Optional[str],
+    speaker_map: Optional[Dict[Tuple[str, str], str]] = None,
+) -> Optional[str]:
+    if not raw_label:
+        return None
+    cleaned = raw_label.strip()
+    if not cleaned or cleaned.upper() in ("PENDING", "UNKNOWN"):
+        return cleaned if cleaned else None
+    orig = cleaned[len("Speaker ") :].strip() if cleaned.startswith("Speaker ") else cleaned
+    default_label = f"Speaker {orig}"
+    if speaker_map and source:
+        mapped = speaker_map.get((source, orig))
+        if mapped:
+            return f"{mapped} ({default_label})"
+    return default_label
 
 
 def _format_ms(ms: Optional[int]) -> Optional[str]:
@@ -26,6 +45,7 @@ def build_meeting_chunks(
     note: Optional[MeetingNote],
     decisions: List[Decision],
     action_items: List[ActionItem],
+    speaker_map: Optional[Dict[Tuple[str, str], str]] = None,
     max_chars: int = 900,
     overlap_segments: int = 1,
 ) -> List[Dict[str, Any]]:
@@ -47,9 +67,7 @@ def build_meeting_chunks(
 
         while cursor < total:
             seg = finalized[cursor]
-            spk = seg.speaker_label or "Unattributed"
-            if spk not in ("Unattributed", "PENDING", "UNKNOWN") and not spk.startswith("Speaker "):
-                spk = f"Speaker {spk}"
+            spk = _resolve_speaker(seg.source, seg.speaker_label, speaker_map) or "Unattributed"
             line = f"[{spk}] {seg.text.strip()}"
             added = len(line) + (1 if window else 0)
             if window and char_len + added > max_chars:
@@ -60,10 +78,18 @@ def build_meeting_chunks(
 
         speakers_in_window = sorted(
             {
+                _resolve_speaker(s.source, s.speaker_label, speaker_map)
+                for s in window
+                if s.speaker_label and s.speaker_label.upper() not in ("PENDING", "UNKNOWN")
+            }
+        )
+        raw_speaker_refs = sorted(
+            {
                 (
-                    s.speaker_label
+                    s.source,
+                    s.speaker_label[len("Speaker ") :].strip()
                     if s.speaker_label.startswith("Speaker ")
-                    else f"Speaker {s.speaker_label}"
+                    else s.speaker_label.strip(),
                 )
                 for s in window
                 if s.speaker_label and s.speaker_label.upper() not in ("PENDING", "UNKNOWN")
@@ -74,9 +100,11 @@ def build_meeting_chunks(
         formatted_lines = []
         for s in window:
             ts = _format_ms(s.start_time)
-            spk = s.speaker_label
-            if spk and spk.upper() not in ("PENDING", "UNKNOWN") and not spk.startswith("Speaker "):
-                spk = f"Speaker {spk}"
+            spk = (
+                _resolve_speaker(s.source, s.speaker_label, speaker_map)
+                if s.speaker_label and s.speaker_label.upper() not in ("PENDING", "UNKNOWN")
+                else None
+            )
             prefix_parts = [p for p in (ts, spk) if p]
             prefix = f"[{' | '.join(prefix_parts)}] " if prefix_parts else ""
             formatted_lines.append(f"{prefix}{s.text.strip()}")
@@ -89,6 +117,9 @@ def build_meeting_chunks(
                 "meeting_date": meeting_date_iso,
                 "content_type": "transcript",
                 "speaker_label": ", ".join(speakers_in_window) if speakers_in_window else None,
+                "speaker_refs": [
+                    {"source": src, "label": lbl} for src, lbl in raw_speaker_refs
+                ],
                 "source": ", ".join(sources_in_window) if sources_in_window else None,
                 "start_time": window[0].start_time,
                 "end_time": window[-1].end_time,

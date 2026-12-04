@@ -15,8 +15,13 @@ from app.models.action_item import ActionItem
 from app.models.decision import Decision
 from app.models.meeting import Meeting
 from app.models.meeting_note import MeetingNote
+from app.models.speaker_mapping import SpeakerMapping
 from app.models.transcript_segment import TranscriptSegment
 from app.services.intelligence.base import IntelligenceProviderError
+from app.services.persistence.speaker_service import (
+    get_speaker_map_dict,
+    normalize_original_label,
+)
 from app.services.rag.chunker import build_meeting_chunks
 from app.services.rag.embeddings import BaseEmbeddingProvider, create_embedding_provider
 from app.services.rag.faiss_store import FaissVectorStore
@@ -27,13 +32,13 @@ GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 RAG_SYSTEM_PROMPT = """You are Vinxa, an AI assistant answering questions strictly from retrieved past meeting records.
 
-STRICT GROUNDING RULES:
+STRICT GROUNDING & FORMATTING RULES:
 1. Answer ONLY using the provided retrieved meeting excerpts. Never invent facts, owners, dates, or decisions.
-2. If the retrieved context does not contain enough evidence to answer the question, explicitly state that there is insufficient evidence in the saved meetings.
-3. Distinguish confirmed decisions from casual suggestions or open questions.
-4. Preserve uncertainty in speaker attribution (e.g., Speaker A vs Speaker B) and never convert Speaker A/B into real names unless stated in the transcript.
+2. If the retrieved context does not contain enough evidence to answer the question (or if an asked-about person name is not mapped or evidenced in the transcripts), explicitly say so and ask the user to identify the speaker if needed.
+3. Distinguish confirmed decisions from suggestions, and distinguish someone proposing/mentioning a task from someone accepting responsibility for it.
+4. When speaker names are provided (e.g. "Rahul (Speaker A)"), use the assigned display name consistently. Never convert unmapped Speaker A/B into real names.
 5. Never mark an action item as completed unless explicitly supported by the retrieved text.
-6. Keep the answer concise, accurate, and directly tied to the meeting titles and timestamps provided.
+6. Format your response cleanly without raw Markdown asterisks (do NOT output ** or __). Use short, clear plain-text headings (e.g. "Summary:", "Confirmed Decisions:", "Action Items:") and simple "- " bullet lines only when applicable, avoiding repetitive evidence.
 """
 
 
@@ -82,15 +87,20 @@ class RagService:
                 select(ActionItem).where(ActionItem.meeting_id == meeting.id)
             ).all()
         )
+        speaker_map = get_speaker_map_dict(db, meeting.id)
         return build_meeting_chunks(
             meeting=meeting,
             segments=segments,
             note=note,
             decisions=decisions,
             action_items=action_items,
+            speaker_map=speaker_map,
             max_chars=settings.RAG_CHUNK_MAX_CHARS,
             overlap_segments=settings.RAG_CHUNK_OVERLAP_SEGMENTS,
         )
+
+    def update_meeting_title(self, meeting_id: UUID, new_title: str) -> int:
+        return self.store.update_meeting_metadata(str(meeting_id), title=new_title)
 
     def rebuild_index(self, db: Session) -> Dict[str, Any]:
         self._status = "indexing"
@@ -223,6 +233,52 @@ class RagService:
             )
         return text
 
+    def _load_speaker_maps(
+        self, db: Session, meeting_id: Optional[UUID] = None
+    ) -> tuple[Dict[str, Dict[tuple[str, str], str]], Dict[str, list[str]]]:
+        query = select(SpeakerMapping)
+        if meeting_id is not None:
+            query = query.where(SpeakerMapping.meeting_id == meeting_id)
+        rows = db.scalars(query).all()
+        by_meeting: Dict[str, Dict[tuple[str, str], str]] = {}
+        name_to_labels: Dict[str, list[str]] = {}
+        for row in rows:
+            mid = str(row.meeting_id)
+            orig = normalize_original_label(row.original_speaker_label)
+            by_meeting.setdefault(mid, {})[(row.source, orig)] = row.display_name
+            name_to_labels.setdefault(row.display_name.lower(), []).append(
+                f"Speaker {orig}"
+            )
+        return by_meeting, name_to_labels
+
+    @staticmethod
+    def _apply_speaker_names_to_chunk(
+        chunk: Dict[str, Any],
+        meeting_speaker_map: Dict[tuple[str, str], str],
+    ) -> Dict[str, Any]:
+        if not meeting_speaker_map:
+            return chunk
+        updated = dict(chunk)
+        refs = chunk.get("speaker_refs") or []
+        if refs:
+            resolved_names = []
+            text_val = updated.get("text", "")
+            for ref in refs:
+                src = ref.get("source")
+                lbl = ref.get("label")
+                mapped = meeting_speaker_map.get((src, lbl))
+                default_lbl = f"Speaker {lbl}"
+                if mapped:
+                    resolved = f"{mapped} ({default_lbl})"
+                    resolved_names.append(resolved)
+                    if mapped not in text_val:
+                        text_val = text_val.replace(default_lbl, resolved)
+                else:
+                    resolved_names.append(default_lbl)
+            updated["speaker_label"] = ", ".join(sorted(set(resolved_names)))
+            updated["text"] = text_val
+        return updated
+
     async def query(
         self,
         db: Session,
@@ -240,6 +296,10 @@ class RagService:
         # Lazy-build index from PostgreSQL if empty
         if self.store.stats()["indexed_chunks"] == 0:
             await asyncio.to_thread(self.rebuild_index, db)
+        elif meeting_id is not None and not self.store.has_meeting(str(meeting_id)):
+            # Ensure newly created/unindexed selected meeting is indexed if it exists in DB
+            if db.get(Meeting, meeting_id) is not None:
+                await asyncio.to_thread(self.index_single_meeting, db, meeting_id)
 
         if self.store.stats()["indexed_chunks"] == 0:
             return {
@@ -249,8 +309,15 @@ class RagService:
                 "references": [],
             }
 
+        by_meeting_map, name_to_labels = self._load_speaker_maps(db, meeting_id)
+        expanded_q = cleaned_q
+        q_lower = cleaned_q.lower()
+        for name_lower, labels in name_to_labels.items():
+            if name_lower in q_lower:
+                expanded_q = f"{expanded_q} ({', '.join(sorted(set(labels)))})"
+
         embedder = self._get_embedder()
-        q_vec = await asyncio.to_thread(embedder.embed_query, cleaned_q)
+        q_vec = await asyncio.to_thread(embedder.embed_query, expanded_q)
         matches = self.store.search(
             q_vec,
             top_k=top_k,
@@ -269,8 +336,15 @@ class RagService:
                 "references": [],
             }
 
+        resolved_relevant = [
+            self._apply_speaker_names_to_chunk(
+                m, by_meeting_map.get(m["meeting_id"], {})
+            )
+            for m in relevant
+        ]
+
         answer = await asyncio.to_thread(
-            self._generate_grounded_answer, cleaned_q, relevant
+            self._generate_grounded_answer, cleaned_q, resolved_relevant
         )
         references = [
             {
@@ -284,7 +358,7 @@ class RagService:
                 "text": m["text"],
                 "score": round(m["score"], 4),
             }
-            for m in relevant
+            for m in resolved_relevant
         ]
 
         return {

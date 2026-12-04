@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from app.models.meeting_highlight import MeetingHighlight
     from app.models.meeting_note import MeetingNote
     from app.models.shared_link import SharedLink
+    from app.models.speaker_mapping import SpeakerMapping
     from app.models.transcript_segment import TranscriptSegment
 
 
@@ -78,4 +79,9 @@ class Meeting(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
         order_by="MeetingHighlight.start_time.asc().nullslast(), MeetingHighlight.created_at.asc()",
+    )
+    speaker_mappings: Mapped[List["SpeakerMapping"]] = relationship(
+        back_populates="meeting",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )

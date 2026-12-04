@@ -16,6 +16,7 @@ import { formatSpeakerLabel } from '../utils/sampleTranscript';
 import {
   createMeeting,
   generateMeetingNotes,
+  saveSpeakerMappings,
   saveTranscriptSegments,
   updateMeeting,
 } from '../services/apiService';
@@ -31,6 +32,7 @@ import MeetingSummary from '../components/MeetingSummary';
 import Decisions from '../components/Decisions';
 import ActionItems from '../components/ActionItems';
 import HighlightTimeline from '../components/HighlightTimeline';
+import SpeakerManager from '../components/SpeakerManager';
 import EmptyState from '../components/EmptyState';
 
 function Meeting() {
@@ -45,6 +47,8 @@ function Meeting() {
   const segmentsRef = useRef([]);
   segmentsRef.current = segments;
   const [liveHighlights, setLiveHighlights] = useState([]);
+  const [speakerMap, setSpeakerMap] = useState({});
+  const [isSavingSpeakers, setIsSavingSpeakers] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSource, setSelectedSource] = useState('All');
   const [generatedNotes, setGeneratedNotes] = useState(null);
@@ -333,18 +337,65 @@ function Meeting() {
     });
   }, [segments, selectedSource, searchQuery]);
 
-  const detectedSpeakerCount = useMemo(() => {
-    const scopedSpeakers = new Set(
-      segments
-        .filter(
-          (s) =>
-            s.speakerLabel &&
-            s.speakerLabel.toUpperCase() !== 'PENDING'
-        )
-        .map((s) => `${s.source}:${s.speakerLabel}`)
-    );
-    return scopedSpeakers.size;
+  const detectedSpeakers = useMemo(() => {
+    const map = new Map();
+    segments.forEach((s) => {
+      if (
+        s.speakerLabel &&
+        s.speakerLabel.toUpperCase() !== 'PENDING' &&
+        s.speakerLabel.toUpperCase() !== 'UNKNOWN'
+      ) {
+        const key = `${s.source}:${s.speakerLabel}`;
+        if (!map.has(key)) {
+          map.set(key, { source: s.source, originalLabel: s.speakerLabel });
+        }
+      }
+    });
+    return Array.from(map.values());
   }, [segments]);
+
+  const detectedSpeakerCount = detectedSpeakers.length;
+
+  const displaySegments = useMemo(() => {
+    return filteredSegments.map((seg) => {
+      if (!seg.speakerLabel) return seg;
+      const mapped = speakerMap[`${seg.source}:${seg.speakerLabel}`];
+      return mapped ? { ...seg, speaker: mapped } : seg;
+    });
+  }, [filteredSegments, speakerMap]);
+
+  const displayHighlights = useMemo(() => {
+    return liveHighlights.map((hl) => {
+      if (!hl.speaker_label || !hl.source) return hl;
+      const mapped = speakerMap[`${hl.source}:${hl.speaker_label}`];
+      return mapped ? { ...hl, speaker: mapped } : hl;
+    });
+  }, [liveHighlights, speakerMap]);
+
+  const handleSaveSpeakerMappings = async (mappingsPayload) => {
+    const nextMap = {};
+    mappingsPayload.forEach((m) => {
+      if (m.display_name) {
+        nextMap[`${m.source}:${m.original_speaker_label}`] = m.display_name;
+      }
+    });
+    setSpeakerMap(nextMap);
+
+    const activeId = meetingIdRef.current;
+    if (!activeId || !isPersistentMeetingRef.current) {
+      return true;
+    }
+
+    setIsSavingSpeakers(true);
+    try {
+      await saveSpeakerMappings(activeId, mappingsPayload);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setIsSavingSpeakers(false);
+    }
+  };
 
   const handleToggleHighlight = (segmentId) => {
     setSegments((prev) =>
@@ -527,9 +578,9 @@ function Meeting() {
             </div>
 
             {/* Transcript List */}
-            {filteredSegments.length > 0 ? (
+            {displaySegments.length > 0 ? (
               <div className="space-y-3">
-                {filteredSegments.map((segment) => (
+                {displaySegments.map((segment) => (
                   <TranscriptMessage
                     key={segment.id}
                     segment={segment}
@@ -590,10 +641,10 @@ function Meeting() {
           )}
 
           <HighlightTimeline
-            highlights={liveHighlights}
+            highlights={displayHighlights}
             title="Live Highlights"
             isProcessing={isMicActive || isTabActive}
-            showEmpty={isMicActive || isTabActive || liveHighlights.length > 0}
+            showEmpty={isMicActive || isTabActive || displayHighlights.length > 0}
           />
 
           {generatedNotes && (
@@ -608,8 +659,8 @@ function Meeting() {
           )}
           </div>
 
-          {/* Right Section – Meeting Controls */}
-          <aside className="lg:col-span-4">
+          {/* Right Section – Meeting Controls & Speakers */}
+          <aside className="lg:col-span-4 space-y-5">
             <RecordingControls
               recorder={recorder}
               microphone={microphone}
@@ -620,6 +671,12 @@ function Meeting() {
               onStartMicRecording={handleStartMicRecording}
               speakerCount={detectedSpeakerCount}
               segmentCount={segments.length}
+            />
+            <SpeakerManager
+              detectedSpeakers={detectedSpeakers}
+              speakerMap={speakerMap}
+              onSaveMappings={handleSaveSpeakerMappings}
+              isSaving={isSavingSpeakers}
             />
           </aside>
         </div>

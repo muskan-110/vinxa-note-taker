@@ -151,6 +151,27 @@ class FaissVectorStore:
             m_id = chunk["meeting_id"]
             self.meeting_vector_ids.setdefault(m_id, []).append(vid)
 
+    def has_meeting(self, meeting_id: str) -> bool:
+        with self._lock:
+            return len(self.meeting_vector_ids.get(meeting_id, [])) > 0
+
+    def update_meeting_metadata(
+        self, meeting_id: str, *, title: Optional[str] = None
+    ) -> int:
+        with self._lock:
+            vids = self.meeting_vector_ids.get(meeting_id, [])
+            if not vids:
+                return 0
+            updated = 0
+            for vid in vids:
+                meta = self.vectors.get(str(vid))
+                if meta and title is not None:
+                    meta["meeting_title"] = title
+                    updated += 1
+            if updated > 0:
+                self._save_unlocked()
+            return updated
+
     def search(
         self,
         query_vector: np.ndarray,
@@ -165,7 +186,12 @@ class FaissVectorStore:
                 return []
 
             q = query_vector.astype("float32").reshape(1, -1)
-            fetch_k = min(self.index.ntotal, max(top_k * 5, 30))
+            has_filters = bool(meeting_id or date_from or date_to)
+            fetch_k = (
+                self.index.ntotal
+                if has_filters
+                else min(self.index.ntotal, max(top_k * 5, 30))
+            )
             scores, ids = self.index.search(q, fetch_k)
 
             results: List[Dict[str, Any]] = []

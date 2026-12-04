@@ -258,3 +258,26 @@ export async function getRagIndexStatus() {
     throw new Error(extractApiError(err, 'Unable to check search index status.'));
   }
 }
+
+export async function getSpeakerMappings(meetingId) {
+  try {
+    const response = await apiClient.get(
+      `/api/meetings/${encodeURIComponent(meetingId)}/speakers`
+    );
+    return response.data;
+  } catch (err) {
+    throw new Error(extractApiError(err, 'Unable to load speaker mappings.'));
+  }
+}
+
+export async function saveSpeakerMappings(meetingId, mappings) {
+  try {
+    const response = await apiClient.put(
+      `/api/meetings/${encodeURIComponent(meetingId)}/speakers`,
+      { mappings }
+    );
+    return response.data;
+  } catch (err) {
+    throw new Error(extractApiError(err, 'Unable to save speaker mappings.'));
+  }
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -14,6 +14,9 @@ import {
   AlertCircle,
   Sparkles,
   RotateCcw,
+  Pencil,
+  Check,
+  X,
 } from 'lucide-react';
 import Sidebar from '../components/Sidebar';
 import MeetingSummary from '../components/MeetingSummary';
@@ -21,6 +24,7 @@ import Decisions from '../components/Decisions';
 import ActionItems from '../components/ActionItems';
 import HighlightTimeline from '../components/HighlightTimeline';
 import TranscriptMessage from '../components/TranscriptMessage';
+import SpeakerManager from '../components/SpeakerManager';
 import ShareModal from '../components/ShareModal';
 import EmptyState from '../components/EmptyState';
 import {
@@ -29,6 +33,9 @@ import {
   getMeetingHighlights,
   getMeetingNotes,
   getMeetingTranscript,
+  getSpeakerMappings,
+  saveSpeakerMappings,
+  updateMeeting,
 } from '../services/apiService';
 import { formatDuration } from '../utils/audioHelpers';
 import { formatSpeakerLabel } from '../utils/sampleTranscript';
@@ -84,9 +91,15 @@ function MeetingNotes() {
   const [meeting, setMeeting] = useState(() =>
     isUuid ? null : getMeetingNotesById(id)
   );
+  const [speakerMap, setSpeakerMap] = useState({});
   const [isLoading, setIsLoading] = useState(isUuid);
   const [error, setError] = useState(null);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isSavingSpeakers, setIsSavingSpeakers] = useState(false);
+
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [isSavingTitle, setIsSavingTitle] = useState(false);
 
   const [shareOpen, setShareOpen] = useState(false);
   const [exportNotice, setExportNotice] = useState(false);
@@ -101,13 +114,21 @@ function MeetingNotes() {
     setIsLoading(true);
     setError(null);
     try {
-      const [meetingData, transcriptRows, notesData, highlightRows] =
+      const [meetingData, transcriptRows, notesData, highlightRows, mappings] =
         await Promise.all([
           getMeeting(id),
           getMeetingTranscript(id),
           getMeetingNotes(id),
           getMeetingHighlights(id).catch(() => []),
+          getSpeakerMappings(id).catch(() => []),
         ]);
+
+      const nextSpeakerMap = {};
+      (mappings || []).forEach((m) => {
+        nextSpeakerMap[`${m.source}:${m.original_speaker_label}`] =
+          m.display_name;
+      });
+      setSpeakerMap(nextSpeakerMap);
 
       const mappedTranscript = (transcriptRows || []).map(mapDbSegment);
       const distinctSpeakers = Array.from(
@@ -143,6 +164,79 @@ function MeetingNotes() {
   useEffect(() => {
     loadPersistedMeeting();
   }, [loadPersistedMeeting]);
+
+  const detectedSpeakers = useMemo(() => {
+    if (!meeting?.isPersisted) return [];
+    const map = new Map();
+    (meeting.transcript || []).forEach((s) => {
+      if (
+        s.speakerLabel &&
+        s.speakerLabel.toUpperCase() !== 'PENDING' &&
+        s.speakerLabel.toUpperCase() !== 'UNKNOWN'
+      ) {
+        const key = `${s.source}:${s.speakerLabel}`;
+        if (!map.has(key)) {
+          map.set(key, { source: s.source, originalLabel: s.speakerLabel });
+        }
+      }
+    });
+    return Array.from(map.values());
+  }, [meeting]);
+
+  const resolvedTranscript = useMemo(() => {
+    if (!meeting) return [];
+    return (meeting.transcript || []).map((seg) => {
+      if (!seg.speakerLabel || !seg.source) return seg;
+      const mapped = speakerMap[`${seg.source}:${seg.speakerLabel}`];
+      return mapped ? { ...seg, speaker: mapped } : seg;
+    });
+  }, [meeting, speakerMap]);
+
+  const resolvedHighlights = useMemo(() => {
+    if (!meeting) return [];
+    return (meeting.highlights || []).map((hl) => {
+      if (!hl.speaker_label || !hl.source) return hl;
+      const mapped = speakerMap[`${hl.source}:${hl.speaker_label}`];
+      return mapped ? { ...hl, speaker: mapped } : hl;
+    });
+  }, [meeting, speakerMap]);
+
+  const handleSaveTitle = async (e) => {
+    e.preventDefault();
+    if (!meeting?.isPersisted || isSavingTitle) return;
+    const cleaned = titleDraft.trim() || 'Untitled Meeting';
+    setIsSavingTitle(true);
+    setError(null);
+    try {
+      const updated = await updateMeeting(meeting.id, { title: cleaned });
+      setMeeting((prev) => (prev ? { ...prev, title: updated.title } : prev));
+      setIsEditingTitle(false);
+    } catch (err) {
+      setError(err?.message || 'Unable to update meeting title.');
+    } finally {
+      setIsSavingTitle(false);
+    }
+  };
+
+  const handleSaveSpeakerMappings = async (mappingsPayload) => {
+    if (!meeting?.isPersisted) return false;
+    setIsSavingSpeakers(true);
+    setError(null);
+    try {
+      const saved = await saveSpeakerMappings(meeting.id, mappingsPayload);
+      const nextMap = {};
+      (saved || []).forEach((m) => {
+        nextMap[`${m.source}:${m.original_speaker_label}`] = m.display_name;
+      });
+      setSpeakerMap(nextMap);
+      return true;
+    } catch (err) {
+      setError(err?.message || 'Unable to save speaker names.');
+      return false;
+    } finally {
+      setIsSavingSpeakers(false);
+    }
+  };
 
   const handleGenerateMissingNotes = async () => {
     if (!meeting || isGenerating) return;
@@ -297,9 +391,56 @@ function MeetingNotes() {
                   <span className="inline-flex items-center rounded-md bg-indigo-500/10 border border-indigo-500/25 px-2.5 py-0.5 text-xs font-medium text-indigo-300 mb-2">
                     {meeting.tag}
                   </span>
-                  <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-                    {meeting.title}
-                  </h1>
+
+                  {isEditingTitle ? (
+                    <form
+                      onSubmit={handleSaveTitle}
+                      className="flex flex-wrap items-center gap-2 mt-1"
+                    >
+                      <input
+                        type="text"
+                        value={titleDraft}
+                        onChange={(e) => setTitleDraft(e.target.value)}
+                        aria-label="Edit meeting title"
+                        className="flex-1 min-w-[200px] rounded-xl border border-indigo-500/50 bg-slate-950 px-3 py-2 text-lg font-bold text-white focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={isSavingTitle}
+                        className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-500 cursor-pointer"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingTitle(false)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        Cancel
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+                        {meeting.title}
+                      </h1>
+                      {meeting.isPersisted && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTitleDraft(meeting.title);
+                            setIsEditingTitle(true);
+                          }}
+                          title="Rename meeting"
+                          className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:border-slate-700 hover:text-white transition-colors cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-5 text-xs text-slate-400 pt-1 border-t border-slate-800/80">
@@ -315,12 +456,18 @@ function MeetingNotes() {
                   <span className="inline-flex items-center gap-1.5">
                     <Users className="h-3.5 w-3.5 text-slate-500" />
                     {meeting.speakersCount} speakers
-                    {meeting.speakers?.length > 0
-                      ? ` (${meeting.speakers.join(', ')})`
-                      : ''}
                   </span>
                 </div>
               </div>
+
+              {meeting.isPersisted && detectedSpeakers.length > 0 && (
+                <SpeakerManager
+                  detectedSpeakers={detectedSpeakers}
+                  speakerMap={speakerMap}
+                  onSaveMappings={handleSaveSpeakerMappings}
+                  isSaving={isSavingSpeakers}
+                />
+              )}
 
               {meeting.summary ? (
                 <>
@@ -363,7 +510,7 @@ function MeetingNotes() {
               )}
 
               {/* Highlights */}
-              <HighlightTimeline highlights={meeting.highlights} />
+              <HighlightTimeline highlights={resolvedHighlights} />
 
               {/* Full Transcript */}
               <section className="rounded-2xl border border-slate-800 bg-[#111827] p-6 space-y-4">
@@ -372,13 +519,13 @@ function MeetingNotes() {
                     Full Transcript
                   </h2>
                   <span className="text-xs text-slate-400">
-                    {meeting.transcript.length} segments
+                    {resolvedTranscript.length} segments
                   </span>
                 </div>
 
-                {meeting.transcript.length > 0 ? (
+                {resolvedTranscript.length > 0 ? (
                   <div className="space-y-3">
-                    {meeting.transcript.map((segment) => (
+                    {resolvedTranscript.map((segment) => (
                       <TranscriptMessage
                         key={segment.id}
                         segment={segment}

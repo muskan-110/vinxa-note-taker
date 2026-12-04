@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Search,
@@ -12,12 +12,14 @@ import {
   Database,
   AudioWaveform,
   Plus,
+  Filter,
 } from 'lucide-react';
 import Sidebar from '../components/Sidebar';
 import SpeakerBadge from '../components/SpeakerBadge';
 import EmptyState from '../components/EmptyState';
 import {
   getRagIndexStatus,
+  listMeetings,
   queryPastMeetings,
   rebuildRagIndex,
 } from '../services/apiService';
@@ -29,26 +31,129 @@ const EXAMPLE_QUESTIONS = [
   'What blockers were mentioned in previous meetings?',
 ];
 
+function formatMeetingOptionDate(isoString) {
+  if (!isoString) return 'Unknown date';
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return 'Unknown date';
+  return d.toLocaleString('en-US', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function renderInlineBold(text) {
+  const parts = String(text).split(/\*\*(.+?)\*\*/g);
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <strong key={idx} className="font-semibold text-white">
+        {part}
+      </strong>
+    ) : (
+      <span key={idx}>{part}</span>
+    )
+  );
+}
+
+function FormattedAnswer({ text }) {
+  const lines = String(text || '').split(/\r?\n/);
+
+  return (
+    <div className="space-y-2 text-sm text-slate-200 leading-relaxed">
+      {lines.map((rawLine, idx) => {
+        const line = rawLine.trim();
+        if (!line) return <div key={idx} className="h-1" />;
+
+        if (line.startsWith('- ') || line.startsWith('* ')) {
+          return (
+            <div key={idx} className="flex items-start gap-2.5 pl-1">
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400" />
+              <span>{renderInlineBold(line.slice(2))}</span>
+            </div>
+          );
+        }
+
+        if (
+          /^(Summary|Confirmed Decisions|Decisions|Action Items|Key Points|Evidence):?$/i.test(
+            line
+          )
+        ) {
+          return (
+            <p
+              key={idx}
+              className="pt-1 text-xs font-semibold uppercase tracking-wider text-indigo-300"
+            >
+              {line.replace(/:$/, '')}
+            </p>
+          );
+        }
+
+        return <p key={idx}>{renderInlineBold(line)}</p>;
+      })}
+    </div>
+  );
+}
+
 function PastMeetingSearch() {
   const [question, setQuestion] = useState('');
+  const [selectedMeetingId, setSelectedMeetingId] = useState('');
+  const [meetings, setMeetings] = useState([]);
+  const [isLoadingMeetings, setIsLoadingMeetings] = useState(true);
+
   const [isSearching, setIsSearching] = useState(false);
   const [isIndexing, setIsIndexing] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const [indexStatus, setIndexStatus] = useState(null);
 
-  const loadIndexStatus = useCallback(async () => {
+  const loadMeetingsAndStatus = useCallback(async () => {
+    setIsLoadingMeetings(true);
     try {
-      const status = await getRagIndexStatus();
-      setIndexStatus(status);
-    } catch {
-      // Ignore if backend unavailable
+      const [meetingsRes, statusRes] = await Promise.all([
+        listMeetings({ limit: 100, offset: 0, sortBy: 'newest' }).catch(() => ({
+          items: [],
+        })),
+        getRagIndexStatus().catch(() => null),
+      ]);
+      setMeetings(meetingsRes.items || []);
+      if (statusRes) setIndexStatus(statusRes);
+    } finally {
+      setIsLoadingMeetings(false);
     }
   }, []);
 
   useEffect(() => {
-    loadIndexStatus();
-  }, [loadIndexStatus]);
+    loadMeetingsAndStatus();
+  }, [loadMeetingsAndStatus]);
+
+  const meetingOptions = useMemo(() => {
+    const baseLabels = meetings.map((m) => ({
+      id: m.id,
+      title: m.title || 'Untitled Meeting',
+      dateLabel: formatMeetingOptionDate(m.started_at || m.created_at),
+    }));
+
+    const counts = {};
+    baseLabels.forEach((item) => {
+      const key = `${item.title} — ${item.dateLabel}`;
+      counts[key] = (counts[key] || 0) + 1;
+    });
+
+    return baseLabels.map((item) => {
+      const base = `${item.title} — ${item.dateLabel}`;
+      const label =
+        counts[base] > 1 ? `${base} (${item.id.slice(0, 6)})` : base;
+      return { id: item.id, label };
+    });
+  }, [meetings]);
+
+  const selectedScopeLabel = useMemo(() => {
+    if (!selectedMeetingId) return 'All Meetings';
+    const found = meetingOptions.find((m) => m.id === selectedMeetingId);
+    return found ? found.label : 'Selected Meeting';
+  }, [selectedMeetingId, meetingOptions]);
 
   const handleSearch = async (queryText) => {
     const q = (queryText !== undefined ? queryText : question).trim();
@@ -57,9 +162,13 @@ function PastMeetingSearch() {
     setIsSearching(true);
     setError(null);
     try {
-      const data = await queryPastMeetings({ question: q });
-      setResult(data);
-      await loadIndexStatus();
+      const data = await queryPastMeetings({
+        question: q,
+        meetingId: selectedMeetingId || null,
+      });
+      setResult({ ...data, scopeLabel: selectedScopeLabel });
+      const statusRes = await getRagIndexStatus().catch(() => null);
+      if (statusRes) setIndexStatus(statusRes);
     } catch (err) {
       setError(err?.message || 'Failed to search past meetings.');
     } finally {
@@ -108,7 +217,7 @@ function PastMeetingSearch() {
                 Ask Past Meetings
               </h1>
               <p className="mt-1 text-sm text-slate-400">
-                Query decisions, action items, and discussions across saved meetings with FAISS + Gemini.
+                Query decisions, action items, and discussions across all meetings or a single selected meeting.
               </p>
             </div>
 
@@ -151,6 +260,31 @@ function PastMeetingSearch() {
             }}
             className="rounded-2xl border border-slate-800 bg-[#111827] p-4 space-y-3"
           >
+            {/* Meeting Scope Dropdown */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="rag-meeting-select"
+                className="text-xs font-medium text-slate-400 flex items-center gap-1.5"
+              >
+                <Filter className="h-3.5 w-3.5 text-indigo-400" />
+                Search Scope
+              </label>
+              <select
+                id="rag-meeting-select"
+                value={selectedMeetingId}
+                onChange={(e) => setSelectedMeetingId(e.target.value)}
+                disabled={isLoadingMeetings}
+                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-200 focus:border-indigo-500 focus:outline-none cursor-pointer"
+              >
+                <option value="">All Meetings</option>
+                {meetingOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div className="flex flex-col sm:flex-row gap-3">
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
@@ -158,7 +292,7 @@ function PastMeetingSearch() {
                   type="text"
                   value={question}
                   onChange={(e) => setQuestion(e.target.value)}
-                  placeholder="Ask a question about previous meetings..."
+                  placeholder="Ask a question about your meetings..."
                   className="w-full rounded-xl border border-slate-800 bg-slate-950 pl-10 pr-4 py-2.5 text-sm text-slate-200 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
                 />
               </div>
@@ -210,15 +344,18 @@ function PastMeetingSearch() {
           {result ? (
             <div className="space-y-6">
               <section className="rounded-2xl border border-slate-800 bg-[#111827] p-6 space-y-3">
-                <div className="flex items-center gap-2 text-indigo-400">
-                  <Sparkles className="h-4 w-4" />
-                  <h2 className="text-base font-semibold text-white">
-                    Grounded Answer
-                  </h2>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-indigo-400">
+                    <Sparkles className="h-4 w-4" />
+                    <h2 className="text-base font-semibold text-white">
+                      Grounded Answer
+                    </h2>
+                  </div>
+                  <span className="rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-[11px] font-medium text-indigo-300">
+                    Scope: {result.scopeLabel || selectedScopeLabel}
+                  </span>
                 </div>
-                <p className="text-sm text-slate-200 leading-relaxed whitespace-pre-line">
-                  {result.answer}
-                </p>
+                <FormattedAnswer text={result.answer} />
               </section>
 
               {result.references?.length > 0 ? (
@@ -289,7 +426,7 @@ function PastMeetingSearch() {
                   <EmptyState
                     icon={Search}
                     title="No supporting evidence found"
-                    description="Try rephrasing your question or rebuilding the search index if you recently recorded a meeting."
+                    description="Try rephrasing your question, switching to All Meetings, or rebuilding the search index."
                   />
                 )
               )}
@@ -298,7 +435,7 @@ function PastMeetingSearch() {
             <EmptyState
               icon={Search}
               title="Search across your saved meetings"
-              description="Ask about decisions, assigned action items, deadlines, or blockers from previous meetings."
+              description="Select a specific meeting or All Meetings above, then ask about decisions, assigned action items, deadlines, or blockers."
             />
           )}
         </main>
